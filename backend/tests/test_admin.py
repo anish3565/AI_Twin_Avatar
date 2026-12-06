@@ -8,7 +8,7 @@ from app import admin, db, knowledge_store, llm, mailer
 from app.llm import LLMResult
 from app.ratelimit import RateLimiter
 
-ADMIN_PATH = "test-admin-path-0123456789"
+ADMIN_PATH = admin.ADMIN_PREFIX
 PASSWORD = "a-long-test-password"
 
 
@@ -58,7 +58,6 @@ def stored_codes(monkeypatch):
 
 @pytest.fixture
 def client(monkeypatch, mail, stored_codes):
-    monkeypatch.setenv("ADMIN_PATH", ADMIN_PATH)
     monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
     monkeypatch.setenv("ADMIN_SECRET", "x" * 40)
     monkeypatch.setenv("ADMIN_EMAIL", "owner@example.com")
@@ -98,21 +97,19 @@ def with_session(token: str) -> dict:
 
 
 def test_admin_is_off_without_configuration(monkeypatch):
-    monkeypatch.delenv("ADMIN_PATH", raising=False)
-    assert admin.admin_path() is None
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    assert admin.admin_enabled() is False
 
 
 def test_admin_is_off_without_email_configured(monkeypatch):
-    monkeypatch.setenv("ADMIN_PATH", ADMIN_PATH)
     monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
     monkeypatch.setenv("ADMIN_SECRET", "x" * 40)
     monkeypatch.delenv("ADMIN_EMAIL", raising=False)
-    assert admin.admin_path() is None
+    assert admin.admin_enabled() is False
 
 
-def test_short_or_guessable_path_is_refused(monkeypatch, client):
-    monkeypatch.setenv("ADMIN_PATH", "admin")
-    assert admin.admin_path() is None
+def test_admin_is_at_admin_path(client):
+    assert client.get("/admin/api/me").status_code == 401
 
 
 def test_wrong_password_sends_no_code(client, mail):
