@@ -117,11 +117,11 @@ def test_listed_contact_url_passes(monkeypatch, client):
 
 
 @pytest.mark.parametrize("url", [
-    "https://100xvoiceagentanishtripathi.vercel.app/",
-    "https://github.com/anish3565/100x_Voice_Agent_Anish_Tripathi",
+    "https://voice-agent.example.com/",
+    "https://github.com/example/voice-agent",
 ])
 def test_knowledge_url_in_reply_passes(monkeypatch, client, url):
-    section = "Voice bot: https://100xvoiceagentanishtripathi.vercel.app/ and https://github.com/anish3565/100x_Voice_Agent_Anish_Tripathi"
+    section = "Voice bot: https://voice-agent.example.com/ and https://github.com/example/voice-agent"
     monkeypatch.setattr(db, "fetch_sections", lambda: [("Projects", section, True)])
     knowledge_store.clear_cache()
     stub_llm(monkeypatch, f"You can try my voice bot at {url}.")
@@ -130,7 +130,7 @@ def test_knowledge_url_in_reply_passes(monkeypatch, client, url):
 
 
 def test_lookalike_url_is_not_a_prefix_match(monkeypatch, client):
-    stub_llm(monkeypatch, "See https://github.com/anish3565/100x_Voice_Agent_Anish_Tripathi/evil-fork")
+    stub_llm(monkeypatch, "See https://github.com/example/voice-agent/evil-fork")
     body = client.post("/chat", json={"session_id": SESSION_ID, "message": "Where is your code?"}).json()
     assert body["outcome"] == "refused"
 

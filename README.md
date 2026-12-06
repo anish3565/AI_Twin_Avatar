@@ -2,8 +2,6 @@
 
 An AI version of Anish Tripathi for recruiters and interviewers. Visitors can ask questions by typing, by talking, or with a cartoon avatar that speaks the answers. Replies are grounded in Anish's own notes and never invent facts. Each conversation and its mode are saved for review.
 
-Live site: https://aitwinavatar-frontend.vercel.app
-
 ## What it does
 
 - **Three modes:** Avatar (a cartoon that speaks the replies and moves its mouth with the voice), Talk (voice in, spoken replies) and Type (text only). A **Switch mode** button lets visitors change mode at any time and keeps the same conversation.
@@ -54,7 +52,9 @@ cd frontend
 python -m http.server 5173
 ```
 
-Note: `frontend/js/chat.js` calls the live API at `API_BASE`. To use your local API, change that constant and add your frontend origin to `ALLOWED_ORIGINS`.
+The frontend reads the backend address from the `API_BASE` environment variable. `frontend/write-config.js` writes it to `frontend/js/config.js` (not committed). For local use, run `API_BASE=http://localhost:8000 node frontend/write-config.js` and add your frontend origin to `ALLOWED_ORIGINS`.
+
+For the Vercel frontend project, set the Build Command to `node write-config.js` (Root Directory `frontend`) and add the `API_BASE` variable.
 
 ## Environment variables
 
@@ -72,6 +72,8 @@ Set these in `.env` locally, or in the Vercel project settings when deployed. Ne
 | `ALLOWED_ORIGINS` | Yes (deployed) | Comma-separated frontend origins allowed by CORS |
 | `TELEGRAM_BOT_TOKEN` | No | Enables lead alerts |
 | `TELEGRAM_CHAT_ID` | No | Chat that receives lead alerts |
+| `API_BASE` | Yes (frontend build) | Backend URL the frontend calls, for example `https://your-backend.example.com`. Used only by `frontend/write-config.js` |
+| `ADMIN_PATH` | No | Path of the admin page. Default `admin` |
 | `ADMIN_PASSWORD` | No | Password for the admin page |
 | `ADMIN_SECRET` | No | Random key that signs admin login sessions and codes. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"` |
 | `ADMIN_EMAIL` | No | Address that receives the admin login code (only needed for the admin page) |
@@ -85,7 +87,7 @@ Set these in `.env` locally, or in the Vercel project settings when deployed. Ne
 
 - **New database:** run `db/schema.sql`, then `db/views.sql`.
 - **Existing database:** run each file in `db/migrations/` in order. `001_message_mode.sql` adds the `messages.mode` column that records whether a question was asked in avatar, voice or text mode. `002_knowledge_sections.sql` creates the tables the bot answers from.
-- **Admin page:** open `https://<backend>/admin/`, enter `ADMIN_PASSWORD`, then the 6-digit code emailed to `ADMIN_EMAIL`. Edit, add, hide or delete sections, see earlier versions and restore them, and use the test box. The page is not linked anywhere and sends `noindex`. It stays off until the password, secret and email variables are all set. Run `db/migrations/003_admin_login_codes.sql` and `005_admin_sessions.sql` before using it. Logging out ends that session on the server.
+- **Admin page:** open `https://<backend>/<ADMIN_PATH>/` (default `admin`), enter `ADMIN_PASSWORD`, then the 6-digit code emailed to `ADMIN_EMAIL`. Edit, add, hide or delete sections, see earlier versions and restore them, and use the test box. The page is not linked anywhere and sends `noindex`. It stays off until the password, secret and email variables are all set. Run `db/migrations/003_admin_login_codes.sql` and `005_admin_sessions.sql` before using it. Logging out ends that session on the server.
 - **Changing knowledge:** edit the table. The bot reads it at runtime. If the database cannot be read, the bot has no knowledge for that reply and says it does not know.
 
 ## Tests

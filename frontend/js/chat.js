@@ -1,4 +1,4 @@
-const API_BASE = "https://thatme.vercel.app";
+const API_BASE = window.API_BASE || "";
 
 const log = document.getElementById("log");
 const askForm = document.getElementById("ask-form");

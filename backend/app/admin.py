@@ -46,7 +46,7 @@ def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
-ADMIN_PREFIX = "admin"
+ADMIN_PREFIX = _env("ADMIN_PATH").strip("/") or "admin"
 
 
 def admin_enabled() -> bool:
