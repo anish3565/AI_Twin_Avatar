@@ -188,6 +188,37 @@ def restore_version(section_id: str, history_id: str) -> bool:
     return True
 
 
+def create_admin_login_code(challenge_id: str, code_hash: str, minutes: int) -> None:
+    with _connect() as conn:
+        conn.execute("delete from admin_login_codes where expires_at < now()")
+        conn.execute(
+            """
+            insert into admin_login_codes (id, code_hash, expires_at)
+            values (%s, %s, now() + make_interval(mins => %s))
+            """,
+            (challenge_id, code_hash, minutes),
+        )
+
+
+def count_admin_login_attempt(challenge_id: str) -> tuple[str, int] | None:
+    """Add one try to a live code. Returns (code_hash, tries so far), or None if it is missing or expired."""
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            update admin_login_codes set attempts = attempts + 1
+            where id = %s and expires_at > now()
+            returning code_hash, attempts
+            """,
+            (challenge_id,),
+        ).fetchone()
+    return (row[0], row[1]) if row else None
+
+
+def delete_admin_login_code(challenge_id: str) -> None:
+    with _connect() as conn:
+        conn.execute("delete from admin_login_codes where id = %s", (challenge_id,))
+
+
 def safe(fn, *args, **kwargs) -> None:
     try:
         fn(*args, **kwargs)

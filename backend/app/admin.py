@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
 import time
 from typing import Literal
 
@@ -16,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import db, knowledge_store, llm
+from . import db, knowledge_store, llm, mailer
 from .admin_page import PAGE_HTML, PAGE_JS
 from .guard import BLOCKED_REPLY, clean_question, looks_like_injection, reply_is_safe, strip_trailing_unknown
 from .prompt import UNKNOWN_TOKEN, build_messages
@@ -24,6 +25,9 @@ from .ratelimit import RateLimiter
 
 COOKIE_NAME = "tw_admin"
 SESSION_SECONDS = 8 * 60 * 60
+CHALLENGE_COOKIE = "tw_admin_challenge"
+CODE_MINUTES = 10
+MAX_CODE_TRIES = 5
 PAGE_HEADERS = {
     "X-Robots-Tag": "noindex, nofollow, noarchive",
     "Cache-Control": "no-store",
@@ -34,6 +38,7 @@ PAGE_HEADERS = {
 }
 
 login_limiter = RateLimiter(limit=5, window_seconds=900)
+code_limiter = RateLimiter(limit=20, window_seconds=900)
 test_limiter = RateLimiter(limit=30, window_seconds=600)
 
 router = APIRouter()
@@ -47,6 +52,9 @@ def admin_path() -> str | None:
     """The secret path, or None if the admin page is not configured."""
     path = _env("ADMIN_PATH").strip("/")
     if not (re.fullmatch(r"[A-Za-z0-9-]{16,80}", path) and _env("ADMIN_PASSWORD") and _env("ADMIN_SECRET")):
+        return None
+    if not mailer.mail_configured():
+        # The second step needs email. Without it the admin page stays off rather than allowing password-only login.
         return None
     return path
 
@@ -98,6 +106,16 @@ class SectionIn(BaseModel):
     enabled: bool = True
 
 
+class CodeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+def _code_hash(challenge_id: str, code: str) -> str:
+    return hmac.new(_env("ADMIN_SECRET").encode(), f"{challenge_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
 class TestIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -122,12 +140,57 @@ async def script() -> Response:
 
 @router.post("/api/login", dependencies=[Depends(require_json)])
 async def login(body: LoginIn, request: Request) -> JSONResponse:
+    """Step 1: the password. On success a six-digit code is emailed and the browser gets a short-lived challenge."""
     if not login_limiter.allow(_client_key(request)):
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
     expected = _env("ADMIN_PASSWORD").encode()
     if not hmac.compare_digest(body.password.encode(), expected):
         raise HTTPException(status_code=401, detail="Wrong password.")
+    challenge_id = secrets.token_urlsafe(24)
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    db.create_admin_login_code(challenge_id, _code_hash(challenge_id, code), CODE_MINUTES)
+    try:
+        mailer.send_admin_code(code, CODE_MINUTES)
+    except Exception:
+        db.delete_admin_login_code(challenge_id)
+        raise HTTPException(status_code=503, detail="Could not send the login code. Try again later.")
+    response = JSONResponse({"step": "code"}, headers=PAGE_HEADERS)
+    response.set_cookie(
+        CHALLENGE_COOKIE,
+        challenge_id,
+        max_age=CODE_MINUTES * 60,
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path="/",
+    )
+    return response
+
+
+@router.post("/api/login/code", dependencies=[Depends(require_json)])
+async def login_code(body: CodeIn, request: Request) -> JSONResponse:
+    """Step 2: the emailed code. A correct code starts the admin session."""
+    if not code_limiter.allow(_client_key(request)):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
+    challenge_id = request.cookies.get(CHALLENGE_COOKIE, "")
+    if not challenge_id:
+        raise HTTPException(status_code=401, detail="Log in with your password first.")
+    row = db.count_admin_login_attempt(challenge_id)
+    if row is None:
+        raise HTTPException(status_code=401, detail="That code has expired. Log in again.")
+    stored_hash, tries = row
+    if tries > MAX_CODE_TRIES:
+        db.delete_admin_login_code(challenge_id)
+        raise HTTPException(status_code=429, detail="Too many wrong codes. Log in again.")
+    if not hmac.compare_digest(_code_hash(challenge_id, body.code), stored_hash):
+        left = MAX_CODE_TRIES - tries
+        if left <= 0:
+            db.delete_admin_login_code(challenge_id)
+            raise HTTPException(status_code=429, detail="Too many wrong codes. Log in again.")
+        raise HTTPException(status_code=401, detail=f"Wrong code. {left} {'try' if left == 1 else 'tries'} left.")
+    db.delete_admin_login_code(challenge_id)
     response = JSONResponse({"ok": True}, headers=PAGE_HEADERS)
+    response.delete_cookie(CHALLENGE_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     response.set_cookie(
         COOKIE_NAME,
         _sign(int(time.time()) + SESSION_SECONDS),
