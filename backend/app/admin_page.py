@@ -161,7 +161,7 @@ PAGE_JS = r"""(function () {
     $("editor-view").classList.add("hidden");
     $("logout").classList.add("hidden");
     $("login-view").classList.remove("hidden");
-    $("password").focus();
+    showPasswordStep();
   }
 
   function showEditor() {
