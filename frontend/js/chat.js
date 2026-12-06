@@ -68,7 +68,6 @@ let speechToken = 0;
 let pendingChunks = 0;
 let botSpeaking = false;
 let speechEndedAt = 0;
-let lastSpokenWords = new Set();
 
 const HISTORY_TURNS = 4;
 const HISTORY_CHARS = 400;
@@ -215,7 +214,6 @@ function speakText(text) {
   const chunks = chunkForSpeech(sanitizeForSpeech(text));
   if (!chunks.length) return;
   const token = speechToken;
-  lastSpokenWords = new Set(wordsOf(text));
   botSpeaking = true;
   pendingChunks = chunks.length;
   holdMic();
@@ -242,7 +240,6 @@ function speakText(text) {
 
 function startStreamSpeech() {
   stopSpeaking();
-  lastSpokenWords = new Set();
   botSpeaking = true;
   holdMic();
   return { token: speechToken, chars: 0, done: false, watchdog: null };
@@ -257,7 +254,6 @@ function markSpeechDone(speech) {
 
 function speakAppend(speech, text) {
   if (!canSpeak || !readAloud.checked || speech.token !== speechToken) return;
-  for (const word of wordsOf(text)) lastSpokenWords.add(word);
   speech.chars += text.length + 1;
   clearTimeout(speech.watchdog);
   speech.watchdog = setTimeout(() => markSpeechDone(speech), speechBudgetMs(speech.chars) + ECHO_TAIL_MS);
@@ -382,14 +378,6 @@ let utterance = "";
 let pendingSend = "";
 let busy = false;
 
-function isEcho(transcript) {
-  if (performance.now() - speechEndedAt > ECHO_WINDOW_MS) return false;
-  const words = wordsOf(transcript).filter((word) => word.length > 3);
-  if (words.length < 3) return false;
-  const hits = words.filter((word) => lastSpokenWords.has(word)).length;
-  return hits / words.length >= 0.8;
-}
-
 function commitUtterance() {
   commitTimer = null;
   const text = utterance.trim();
@@ -501,7 +489,8 @@ if (SpeechRecognitionAPI) {
       if (seen.has(key)) continue;
       seen.add(key);
       const transcript = result[0].transcript.trim();
-      if (!transcript || botSpeaking || isEcho(transcript)) continue;
+      // Anything heard while the bot speaks, or just after, is likely its own voice: never send it.
+      if (!transcript || botSpeaking) continue;
       queueTranscript(transcript);
     }
     caption.textContent = interimText;
