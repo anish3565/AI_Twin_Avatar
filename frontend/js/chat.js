@@ -25,12 +25,6 @@ const SPEECH_CHUNK_MAX = 200;
 const ECHO_TAIL_MS = 500;
 const ECHO_WINDOW_MS = 3000;
 const COMMIT_MS = 600;
-// Speaking over the bot: the mic level must stay above BARGE_LEVEL for BARGE_MS while the bot talks.
-// Echo cancellation weakens the visitor's voice during playback, so the level is lower than raw speech.
-const BARGE_LEVEL = 0.12;
-const BARGE_MS = 150;
-const BARGE_GAP_MS = 300;
-const DEBUG_LEVELS = new URLSearchParams(location.search).has("debug");
 const MAX_FAILURES = 3;
 
 let sessionId = null;
@@ -39,7 +33,6 @@ let flowStep = -1;
 const answers = {};
 
 const readAloud = document.getElementById("read-aloud");
-const interruptOn = document.getElementById("interrupt");
 const mic = document.getElementById("mic");
 const orbWrap = document.getElementById("orb-wrap");
 const orb = document.getElementById("orb");
@@ -325,31 +318,9 @@ readAloud.addEventListener("change", () => {
 
 let meter = null;
 let meterWanted = false;
-let loudSince = null;
 
 function setLevel(level) {
   orb.style.setProperty("--level", level.toFixed(3));
-}
-
-// Short pauses between words must not reset the count, so a quiet gap only restarts it after BARGE_GAP_MS.
-let lastLoudAt = 0;
-function watchBargeIn(level) {
-  if (DEBUG_LEVELS && botSpeaking) console.log("mic level while bot speaks", level.toFixed(3));
-  if (!interruptOn.checked || !botSpeaking) {
-    loudSince = null;
-    return;
-  }
-  const now = performance.now();
-  if (level >= BARGE_LEVEL) {
-    lastLoudAt = now;
-    if (loudSince === null) loudSince = now;
-  } else if (loudSince !== null && now - lastLoudAt > BARGE_GAP_MS) {
-    loudSince = null;
-  }
-  if (loudSince !== null && now - loudSince >= BARGE_MS) {
-    loudSince = null;
-    stopSpeaking();
-  }
 }
 
 async function startLevelMeter() {
@@ -384,7 +355,6 @@ async function startLevelMeter() {
     const rms = Math.sqrt(sum / samples.length);
     level = level * 0.75 + Math.min(1, rms * 5) * 0.25;
     setLevel(level);
-    watchBargeIn(level);
     meter.frame = requestAnimationFrame(tick);
   };
   tick();
@@ -392,7 +362,6 @@ async function startLevelMeter() {
 
 function stopLevelMeter() {
   meterWanted = false;
-  loudSince = null;
   setLevel(0);
   if (!meter) return;
   cancelAnimationFrame(meter.frame);
