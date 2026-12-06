@@ -129,7 +129,7 @@ def test_admin_is_off_without_email_configured(monkeypatch):
 
 
 def test_admin_is_at_admin_path(client):
-    assert client.get("/admin/api/me").status_code == 401
+    assert client.get(f"/{ADMIN_PATH}/api/me").status_code == 401
 
 
 def test_wrong_password_sends_no_code(client, mail):
