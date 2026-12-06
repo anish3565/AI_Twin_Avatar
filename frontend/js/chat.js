@@ -64,6 +64,8 @@ let voice = null;
 let speechToken = 0;
 let pendingChunks = 0;
 let botSpeaking = false;
+// True while the details prompt is being read aloud: the mic is ignored so the bot's own voice is never taken as an answer.
+let consentSpeechPending = false;
 let speechEndedAt = 0;
 let lastSpokenWords = new Set();
 
@@ -202,6 +204,7 @@ function stopSpeaking() {
   if (botSpeaking) speechEndedAt = performance.now();
   botSpeaking = false;
   audibleUtterances.clear();
+  consentSpeechPending = false;
   if (canSpeak) speechSynthesis.cancel();
 }
 
@@ -213,9 +216,11 @@ function speakText(text) {
   const token = speechToken;
   lastSpokenWords = new Set(wordsOf(text));
   botSpeaking = true;
+  consentSpeechPending = text === CONSENT_PROMPT;
   pendingChunks = chunks.length;
   const markDone = () => {
     if (token !== speechToken) return;
+    consentSpeechPending = false;
     botSpeaking = false;
     speechEndedAt = performance.now();
   };
@@ -226,6 +231,7 @@ function speakText(text) {
       if (token !== speechToken) return;
       pendingChunks--;
       if (pendingChunks > 0) return;
+      consentSpeechPending = false;
       setTimeout(markDone, ECHO_TAIL_MS);
     };
     utterance.onend = finish;
@@ -484,6 +490,7 @@ if (SpeechRecognitionAPI) {
     let interimText = "";
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const result = event.results[i];
+      if (consentSpeechPending) continue;
       if (!result.isFinal) {
         interimText = result[0].transcript.trim();
         if (isInterruption(interimText)) stopSpeaking();
