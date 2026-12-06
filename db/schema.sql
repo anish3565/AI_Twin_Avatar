@@ -89,8 +89,6 @@ alter table messages enable row level security;
 alter table unknown_questions enable row level security;
 alter table events enable row level security;
 
-create policy "public can insert sessions" on sessions for insert to anon, authenticated with check (true);
-create policy "public can insert messages" on messages for insert to anon, authenticated with check (true);
-create policy "public can insert unknown questions" on unknown_questions for insert to anon, authenticated with check (true);
-create policy "public can insert events" on events for insert to anon, authenticated with check (true);
-create policy "public can insert visitors with consent" on visitors for insert to anon, authenticated with check (consent_at is not null);
+-- No public policies. The backend connects with its own database credentials, which bypass row-level security.
+-- Anonymous or signed-in database users get no access.
+
