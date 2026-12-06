@@ -37,6 +37,11 @@ def load_knowledge(directory: Path = KNOWLEDGE_DIR) -> str:
     return "\n\n".join(parts)
 
 
+def format_sections(sections: list[tuple[str, str]]) -> str:
+    parts = [f"## {title}\n{body.strip()}" for title, body in sections if body.strip()]
+    return "\n\n".join(parts)
+
+
 def build_messages(question: str, knowledge: str, voice: bool = False, history: list[dict] | None = None) -> list[dict]:
     system = SYSTEM_PROMPT.format(knowledge=knowledge or "(empty)")
     if voice:

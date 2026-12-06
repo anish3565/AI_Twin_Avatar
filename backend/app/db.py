@@ -87,6 +87,15 @@ def mark_voice_used(session_id: str) -> None:
         conn.execute("update sessions set voice_used = true where id = %s", (session_id,))
 
 
+def fetch_sections() -> list[tuple[str, str, bool]]:
+    """Every knowledge section, in display order: (title, body, enabled)."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "select title, body, enabled from knowledge_sections order by position, title"
+        ).fetchall()
+    return [(title, body, enabled) for title, body, enabled in rows]
+
+
 def safe(fn, *args, **kwargs) -> None:
     try:
         fn(*args, **kwargs)

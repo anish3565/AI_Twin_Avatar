@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, llm, main
+from app import db, knowledge_store, llm, main
 from app.guard import BLOCKED_REPLY, SAFE_FALLBACK_REPLY, clean_question, looks_like_injection
 from app.llm import LLMResult
 from app.prompt import build_messages
@@ -13,8 +13,14 @@ from app.ratelimit import RateLimiter
 SESSION_ID = "11111111-2222-4333-8444-555555555555"
 
 
+def _no_database():
+    raise RuntimeError("tests read the knowledge files, not the database")
+
+
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
+    monkeypatch.setattr(db, "fetch_sections", _no_database)
+    knowledge_store.clear_cache()
     monkeypatch.setenv("CONTACT_EMAIL", "anish@example.com")
     monkeypatch.setenv("CONTACT_LINKEDIN", "https://linkedin.com/in/example")
     monkeypatch.setattr(main, "chat_limiter", RateLimiter(limit=1000, window_seconds=300))

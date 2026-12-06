@@ -52,17 +52,21 @@ def _normalise_url(url: str) -> str:
     return url.strip().lower().rstrip(".,;:!?)\"'").rstrip("/")
 
 
+def _urls_in(text: str) -> set[str]:
+    return {_normalise_url(url) for url in _URL.findall(text)}
+
+
 @lru_cache(maxsize=1)
-def _knowledge_urls() -> frozenset[str]:
-    urls = set()
+def _file_knowledge_urls() -> frozenset[str]:
+    urls: set[str] = set()
     for path in KNOWLEDGE_DIR.glob("*.md"):
-        for url in _URL.findall(path.read_text(encoding="utf-8")):
-            urls.add(_normalise_url(url))
+        urls |= _urls_in(path.read_text(encoding="utf-8"))
     return frozenset(urls)
 
 
-def _allowed_urls() -> frozenset[str]:
-    urls = set(_knowledge_urls())
+def _allowed_urls(knowledge: str | None) -> frozenset[str]:
+    # Links come from the knowledge the bot was given this turn (database or files).
+    urls = _urls_in(knowledge) if knowledge is not None else set(_file_knowledge_urls())
     linkedin = os.environ.get("CONTACT_LINKEDIN", "").strip()
     if linkedin:
         urls.add(_normalise_url(linkedin))
@@ -74,13 +78,13 @@ def _allowed_emails() -> set[str]:
     return {value} if value else set()
 
 
-def reply_is_safe(reply: str) -> bool:
+def reply_is_safe(reply: str, knowledge: str | None = None) -> bool:
     if len(reply) > MAX_REPLY_CHARS:
         return False
     lowered = reply.lower()
     if any(marker.lower() in lowered for marker in _LEAK_MARKERS):
         return False
-    allowed_urls = _allowed_urls()
+    allowed_urls = _allowed_urls(knowledge)
     for url in _URL.findall(reply):
         if _normalise_url(url) not in allowed_urls:
             return False

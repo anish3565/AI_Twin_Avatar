@@ -8,7 +8,7 @@ Live site: https://aitwinavatar-frontend.vercel.app
 
 - **Three modes:** Avatar (a cartoon that speaks the replies and moves its mouth with the voice), Talk (voice in, spoken replies) and Type (text only). A **Switch mode** button lets visitors change mode at any time and keeps the same conversation.
 - **Stage view:** in Avatar and Talk modes, only the current question and answer show in full. Scrolling up, or the History button, opens the whole conversation.
-- **Grounded answers:** the bot answers only from the Markdown files in `knowledge/`. If the answer is not there, it says so and points to the contact email.
+- **Grounded answers:** the bot answers only from its knowledge sections (stored in the database, with the Markdown files in `knowledge/` as a fallback). If the answer is not there, it says so and points to the contact email.
 - **Queued questions:** a question sent while a reply is still arriving waits and is sent when the reply finishes.
 - **Safety:** prompt-injection checks, a reply guard that blocks unknown links and leaked instructions, and rate limits per visitor.
 - **Consent first:** the bot asks before collecting a name, company, role and the role being hired for. Details are saved only after explicit consent.
@@ -25,7 +25,8 @@ backend/    FastAPI app: /session, /visitor, /chat, /chat/stream.
   app/llm.py      Groq first, Gemini fallback.
   app/db.py       Postgres (Supabase) writes.
   app/notify.py   Telegram lead alerts.
-knowledge/  The only facts the bot may use.
+knowledge/  Seed copy of the facts, used once for the import and as a fallback.
+scripts/    One-time import of knowledge/ into the database.
 db/         schema.sql (new database) and migrations/ (changes to existing ones).
 evals/      50 test questions and the scoring script.
 ```
@@ -77,7 +78,9 @@ Set these in `.env` locally, or in the Vercel project settings when deployed. Ne
 ## Database setup
 
 - **New database:** run `db/schema.sql`, then `db/views.sql`.
-- **Existing database:** run each file in `db/migrations/` in order. `001_message_mode.sql` adds the `messages.mode` column that records whether a question was asked in avatar, voice or text mode.
+- **Existing database:** run each file in `db/migrations/` in order. `001_message_mode.sql` adds the `messages.mode` column that records whether a question was asked in avatar, voice or text mode. `002_knowledge_sections.sql` creates the tables the bot answers from.
+- **Knowledge import (once):** `python scripts/import_knowledge.py` copies the Markdown files in `knowledge/` into the `knowledge_sections` table. It does nothing if the table already has rows.
+- **Changing knowledge:** edit the table, not the files. The bot reads it at runtime, and it falls back to the files only if the database cannot be read.
 
 ## Tests
 
