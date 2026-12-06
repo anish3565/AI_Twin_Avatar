@@ -234,7 +234,15 @@ def test_voice_adds_spoken_instruction(monkeypatch, client, saved):
     assert "Voice mode:" not in calls[1][0]["content"]
 
 
-def test_voice_reply_over_limit_is_refused(monkeypatch, client):
+def test_voice_reply_over_limit_is_trimmed_to_whole_sentences(monkeypatch, client):
+    stub_llm(monkeypatch, "Sentence number one is here. " * 20)
+    voice = client.post("/chat", json={"session_id": SESSION_ID, "message": "Tell me more", "voice": True}).json()
+    assert voice["outcome"] == "answered"
+    assert len(voice["reply"]) <= 400
+    assert voice["reply"].endswith("here.")
+
+
+def test_voice_reply_without_sentence_end_over_limit_is_refused(monkeypatch, client):
     stub_llm(monkeypatch, "x" * 450)
     voice = client.post("/chat", json={"session_id": SESSION_ID, "message": "Tell me more", "voice": True}).json()
     text = client.post("/chat", json={"session_id": SESSION_ID, "message": "Tell me more"}).json()
@@ -242,10 +250,19 @@ def test_voice_reply_over_limit_is_refused(monkeypatch, client):
     assert text["outcome"] == "answered"
 
 
-def test_stream_voice_over_limit_is_refused(monkeypatch, client):
+def test_stream_voice_over_limit_stops_at_whole_sentences(monkeypatch, client):
+    stub_stream(monkeypatch, ["Sentence number one is here. " * 20])
+    events = stream_events(client, "Tell me more", voice=True)
+    spoken = [e["text"] for e in events if e["type"] == "sentence"]
+    assert events[-1]["outcome"] == "answered"
+    assert events[-1]["reply"] == " ".join(spoken)
+    assert len(events[-1]["reply"]) <= 400
+    assert stream_events(client, "Tell me more")[-1]["outcome"] == "answered"
+
+
+def test_stream_voice_over_limit_without_sentence_end_is_refused(monkeypatch, client):
     stub_stream(monkeypatch, ["x" * 450])
     assert stream_events(client, "Tell me more", voice=True)[-1]["outcome"] == "refused"
-    assert stream_events(client, "Tell me more")[-1]["outcome"] == "answered"
 
 
 def test_voice_marks_session_voice_used(monkeypatch, client, saved):
