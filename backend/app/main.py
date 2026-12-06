@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.background import BackgroundTask
 
-from . import db, llm
+from . import admin, db, llm
 from .guard import (
     BLOCKED_REPLY,
     MAX_MESSAGE_CHARS,
@@ -60,8 +60,15 @@ async def harden(request: Request, call_next):
     if length.isdigit() and int(length) > MAX_BODY_BYTES:
         return JSONResponse({"detail": "Request too large."}, status_code=413)
     response = await call_next(request)
-    response.headers.update(SECURITY_HEADERS)
+    # Set defaults only, so the admin page can send its own Content-Security-Policy.
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
     return response
+
+
+_admin_path = admin.admin_path()
+if _admin_path:
+    app.include_router(admin.router, prefix=f"/{_admin_path}")
 
 
 def contact_line() -> str:
