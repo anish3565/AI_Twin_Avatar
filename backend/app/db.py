@@ -219,6 +219,28 @@ def delete_admin_login_code(challenge_id: str) -> None:
         conn.execute("delete from admin_login_codes where id = %s", (challenge_id,))
 
 
+def create_admin_session(session_id: str, seconds: int) -> None:
+    with _connect() as conn:
+        conn.execute("delete from admin_sessions where expires_at < now()")
+        conn.execute(
+            "insert into admin_sessions (id, expires_at) values (%s, now() + make_interval(secs => %s))",
+            (session_id, seconds),
+        )
+
+
+def admin_session_exists(session_id: str) -> bool:
+    with _connect() as conn:
+        row = conn.execute(
+            "select 1 from admin_sessions where id = %s and expires_at > now()", (session_id,)
+        ).fetchone()
+    return row is not None
+
+
+def delete_admin_session(session_id: str) -> None:
+    with _connect() as conn:
+        conn.execute("delete from admin_sessions where id = %s", (session_id,))
+
+
 def safe(fn, *args, **kwargs) -> None:
     try:
         fn(*args, **kwargs)

@@ -85,7 +85,7 @@ Set these in `.env` locally, or in the Vercel project settings when deployed. Ne
 
 - **New database:** run `db/schema.sql`, then `db/views.sql`.
 - **Existing database:** run each file in `db/migrations/` in order. `001_message_mode.sql` adds the `messages.mode` column that records whether a question was asked in avatar, voice or text mode. `002_knowledge_sections.sql` creates the tables the bot answers from.
-- **Admin page:** open `https://<backend>/admin/`, enter `ADMIN_PASSWORD`, then the 6-digit code emailed to `ADMIN_EMAIL`. Edit, add, hide or delete sections, see earlier versions and restore them, and use the test box. The page is not linked anywhere and sends `noindex`. It stays off until the password, secret and email variables are all set. Run `db/migrations/003_admin_login_codes.sql` before using it.
+- **Admin page:** open `https://<backend>/admin/`, enter `ADMIN_PASSWORD`, then the 6-digit code emailed to `ADMIN_EMAIL`. Edit, add, hide or delete sections, see earlier versions and restore them, and use the test box. The page is not linked anywhere and sends `noindex`. It stays off until the password, secret and email variables are all set. Run `db/migrations/003_admin_login_codes.sql` and `005_admin_sessions.sql` before using it. Logging out ends that session on the server.
 - **Changing knowledge:** edit the table. The bot reads it at runtime. If the database cannot be read, the bot has no knowledge for that reply and says it does not know.
 
 ## Tests

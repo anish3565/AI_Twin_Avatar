@@ -57,7 +57,27 @@ def stored_codes(monkeypatch):
 
 
 @pytest.fixture
-def client(monkeypatch, mail, stored_codes):
+def stored_sessions(monkeypatch):
+    """In-memory stand-in for the admin_sessions table: session id -> expiry time."""
+    rows: dict[str, float] = {}
+
+    def create(session_id, seconds):
+        rows[session_id] = time.time() + seconds
+
+    def exists(session_id):
+        return rows.get(session_id, 0) > time.time()
+
+    def delete(session_id):
+        rows.pop(session_id, None)
+
+    monkeypatch.setattr(db, "create_admin_session", create)
+    monkeypatch.setattr(db, "admin_session_exists", exists)
+    monkeypatch.setattr(db, "delete_admin_session", delete)
+    return rows
+
+
+@pytest.fixture
+def client(monkeypatch, mail, stored_codes, stored_sessions):
     monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
     monkeypatch.setenv("ADMIN_SECRET", "x" * 40)
     monkeypatch.setenv("ADMIN_EMAIL", "owner@example.com")
@@ -191,11 +211,21 @@ def test_email_failure_is_reported_and_no_challenge_is_left(client, mail, stored
     assert stored_codes == {}
 
 
-def test_expired_or_forged_session_is_refused(client):
-    expired = admin._sign(int(time.time()) - 10)
-    assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(expired)).status_code == 401
-    forged = f"{int(time.time()) + 3600}.{'0' * 64}"
+def test_expired_or_forged_session_is_refused(client, stored_sessions):
+    never_issued = admin._session_token("never-issued")
+    assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(never_issued)).status_code == 401
+    forged = "never-issued." + "0" * 64
     assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(forged)).status_code == 401
+    stored_sessions["expired-session"] = time.time() - 1
+    expired = admin._session_token("expired-session")
+    assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(expired)).status_code == 401
+
+
+def test_logout_revokes_the_session_cookie(client, mail):
+    token = full_login(client, mail)
+    assert client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(token)).status_code == 200
+    assert client.post(f"/{ADMIN_PATH}/api/logout", headers=with_session(token)).status_code == 200
+    assert client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(token)).status_code == 401
 
 
 def test_valid_session_lists_sections(monkeypatch, client, mail):
