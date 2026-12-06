@@ -1,11 +1,11 @@
-"""Where the bot's knowledge comes from: the knowledge_sections table, with the files as a fallback."""
+"""Where the bot's knowledge comes from: the knowledge_sections table."""
 
 import asyncio
 import logging
 import time
 
 from . import db
-from .prompt import format_sections, load_knowledge
+from .prompt import format_sections
 
 log = logging.getLogger("thatme.knowledge")
 
@@ -19,9 +19,7 @@ def clear_cache() -> None:
 
 def _from_database() -> str:
     rows = db.fetch_sections()
-    if not rows:
-        # Table exists but nothing has been imported yet: keep the bot working from the files.
-        return load_knowledge()
+    # No enabled sections means the bot has nothing to answer from, so it says it does not know.
     return format_sections([(title, body) for title, body, enabled in rows if enabled])
 
 
@@ -32,9 +30,9 @@ def _current() -> str:
     try:
         text = _from_database()
     except Exception:
-        # Database unreachable: answer from the files instead of failing. Not cached, so it retries.
-        log.exception("knowledge read failed; using the knowledge files")
-        return load_knowledge()
+        # Database unreachable: no knowledge for this reply. Not cached, so the next reply retries.
+        log.exception("knowledge read failed; the bot has no knowledge for this reply")
+        return ""
     _cache.update(text=text, expires=now + CACHE_SECONDS)
     return text
 

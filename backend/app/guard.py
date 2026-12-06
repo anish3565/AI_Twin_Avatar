@@ -1,9 +1,5 @@
 import os
 import re
-from functools import lru_cache
-from pathlib import Path
-
-KNOWLEDGE_DIR = Path(__file__).resolve().parents[2] / "knowledge"
 
 MAX_MESSAGE_CHARS = 1000
 MAX_REPLY_CHARS = 700
@@ -56,17 +52,9 @@ def _urls_in(text: str) -> set[str]:
     return {_normalise_url(url) for url in _URL.findall(text)}
 
 
-@lru_cache(maxsize=1)
-def _file_knowledge_urls() -> frozenset[str]:
-    urls: set[str] = set()
-    for path in KNOWLEDGE_DIR.glob("*.md"):
-        urls |= _urls_in(path.read_text(encoding="utf-8"))
-    return frozenset(urls)
-
-
 def _allowed_urls(knowledge: str | None) -> frozenset[str]:
-    # Links come from the knowledge the bot was given this turn (database or files).
-    urls = _urls_in(knowledge) if knowledge is not None else set(_file_knowledge_urls())
+    # Links come only from the knowledge the bot was given this turn (the database).
+    urls = _urls_in(knowledge) if knowledge else set()
     linkedin = os.environ.get("CONTACT_LINKEDIN", "").strip()
     if linkedin:
         urls.add(_normalise_url(linkedin))
