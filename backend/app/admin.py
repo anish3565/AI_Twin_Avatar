@@ -9,7 +9,6 @@ import hashlib
 import hmac
 import os
 import secrets
-import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -58,19 +57,23 @@ def admin_enabled() -> bool:
     return mailer.mail_configured()
 
 
-def _sign(expires: int) -> str:
+def _sign(value: str) -> str:
     key = _env("ADMIN_SECRET").encode()
-    signature = hmac.new(key, str(expires).encode(), hashlib.sha256).hexdigest()
-    return f"{expires}.{signature}"
+    return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
+
+
+def _session_token(session_id: str) -> str:
+    return f"{session_id}.{_sign(session_id)}"
 
 
 def _session_is_valid(token: str | None) -> bool:
+    # The signature proves the cookie came from us; the database row proves the session was not logged out.
     if not token or "." not in token:
         return False
-    expires_text, signature = token.split(".", 1)
-    if not expires_text.isdigit() or int(expires_text) < time.time():
+    session_id, signature = token.split(".", 1)
+    if not hmac.compare_digest(signature, _sign(session_id)):
         return False
-    return hmac.compare_digest(signature, _sign(int(expires_text)).split(".", 1)[1])
+    return db.admin_session_exists(session_id)
 
 
 def require_admin(request: Request) -> None:
@@ -190,9 +193,11 @@ async def login_code(body: CodeIn, request: Request) -> JSONResponse:
     db.delete_admin_login_code(challenge_id)
     response = JSONResponse({"ok": True}, headers=PAGE_HEADERS)
     response.delete_cookie(CHALLENGE_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    session_id = secrets.token_urlsafe(32)
+    db.create_admin_session(session_id, SESSION_SECONDS)
     response.set_cookie(
         COOKIE_NAME,
-        _sign(int(time.time()) + SESSION_SECONDS),
+        _session_token(session_id),
         max_age=SESSION_SECONDS,
         httponly=True,
         secure=True,
@@ -203,7 +208,10 @@ async def login_code(body: CodeIn, request: Request) -> JSONResponse:
 
 
 @router.post("/api/logout")
-async def logout() -> JSONResponse:
+async def logout(request: Request) -> JSONResponse:
+    token = request.cookies.get(COOKIE_NAME, "")
+    if "." in token:
+        db.delete_admin_session(token.split(".", 1)[0])
     response = JSONResponse({"ok": True}, headers=PAGE_HEADERS)
     response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
     return response
