@@ -1,14 +1,13 @@
 """Admin page for the bot's knowledge sections.
 
-The page lives at a secret path (ADMIN_PATH), so it is not linked from anywhere and is hard to find.
-Login is one shared password (ADMIN_PASSWORD) and a signed, HttpOnly cookie that expires after a few hours.
-If any of ADMIN_PATH, ADMIN_PASSWORD or ADMIN_SECRET is missing, none of these routes exist.
+The page lives at /admin. The password and the emailed code protect it, not the path.
+Login is one shared password (ADMIN_PASSWORD), an emailed six-digit code, and a signed, HttpOnly cookie that expires after a few hours.
+If any of ADMIN_PASSWORD, ADMIN_SECRET or the email settings are missing, none of these routes exist.
 """
 
 import hashlib
 import hmac
 import os
-import re
 import secrets
 import time
 from typing import Literal
@@ -48,15 +47,15 @@ def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
-def admin_path() -> str | None:
-    """The secret path, or None if the admin page is not configured."""
-    path = _env("ADMIN_PATH").strip("/")
-    if not (re.fullmatch(r"[A-Za-z0-9-]{16,80}", path) and _env("ADMIN_PASSWORD") and _env("ADMIN_SECRET")):
-        return None
-    if not mailer.mail_configured():
-        # The second step needs email. Without it the admin page stays off rather than allowing password-only login.
-        return None
-    return path
+ADMIN_PREFIX = "admin"
+
+
+def admin_enabled() -> bool:
+    """True when the admin page is configured. Otherwise none of its routes are mounted."""
+    if not (_env("ADMIN_PASSWORD") and _env("ADMIN_SECRET")):
+        return False
+    # The second step needs email. Without it the admin page stays off rather than allowing password-only login.
+    return mailer.mail_configured()
 
 
 def _sign(expires: int) -> str:
