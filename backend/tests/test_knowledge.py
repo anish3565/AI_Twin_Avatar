@@ -27,18 +27,16 @@ def test_only_enabled_sections_reach_the_bot(monkeypatch):
     assert "Stale fact." not in text
 
 
-def test_falls_back_to_files_when_database_fails(monkeypatch):
+def test_database_failure_gives_no_knowledge(monkeypatch):
     def boom():
         raise RuntimeError("database down")
     monkeypatch.setattr(db, "fetch_sections", boom)
-    text = asyncio.run(knowledge_store.current_knowledge())
-    assert "## resume" in text
+    assert asyncio.run(knowledge_store.current_knowledge()) == ""
 
 
-def test_falls_back_to_files_when_table_is_empty(monkeypatch):
+def test_empty_table_gives_no_knowledge(monkeypatch):
     monkeypatch.setattr(db, "fetch_sections", lambda: [])
-    text = asyncio.run(knowledge_store.current_knowledge())
-    assert "## resume" in text
+    assert asyncio.run(knowledge_store.current_knowledge()) == ""
 
 
 def test_all_sections_disabled_gives_no_knowledge(monkeypatch):

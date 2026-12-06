@@ -34,9 +34,10 @@ COMPLETE = llm.complete
 async def answer(question: str) -> tuple[str, str]:
     if looks_like_injection(question):
         return "refused", BLOCKED_REPLY
+    knowledge = await current_knowledge()
     for attempt in range(ATTEMPTS):
         try:
-            result = await COMPLETE(build_messages(question, await current_knowledge()))
+            result = await COMPLETE(build_messages(question, knowledge))
             break
         except Exception as exc:
             if attempt == ATTEMPTS - 1:
@@ -45,7 +46,7 @@ async def answer(question: str) -> tuple[str, str]:
     text = result.text.strip()
     if text.upper().startswith(UNKNOWN_TOKEN):
         return "unknown", text
-    if not reply_is_safe(text):
+    if not reply_is_safe(text, knowledge):
         return "refused", SAFE_FALLBACK_REPLY
     return "answered", text
 

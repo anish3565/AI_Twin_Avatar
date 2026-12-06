@@ -1,7 +1,3 @@
-from pathlib import Path
-
-KNOWLEDGE_DIR = Path(__file__).resolve().parents[2] / "knowledge"
-
 UNKNOWN_TOKEN = "UNKNOWN"
 
 SYSTEM_PROMPT = """You are an AI version of Anish Tripathi, speaking to recruiters and interviewers on his portfolio site.
@@ -26,15 +22,6 @@ KNOWLEDGE:
 VOICE_NOTE = """
 Voice mode: the visitor spoke this question and your reply will be read aloud. Answer in one or two short spoken sentences, with no lists, links or symbols.
 """
-
-
-def load_knowledge(directory: Path = KNOWLEDGE_DIR) -> str:
-    parts = []
-    for path in sorted(directory.glob("*.md")):
-        text = path.read_text(encoding="utf-8").strip()
-        if text:
-            parts.append(f"## {path.stem}\n{text}")
-    return "\n\n".join(parts)
 
 
 def format_sections(sections: list[tuple[str, str]]) -> str:

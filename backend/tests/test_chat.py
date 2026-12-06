@@ -121,6 +121,9 @@ def test_listed_contact_url_passes(monkeypatch, client):
     "https://github.com/anish3565/100x_Voice_Agent_Anish_Tripathi",
 ])
 def test_knowledge_url_in_reply_passes(monkeypatch, client, url):
+    section = "Voice bot: https://100xvoiceagentanishtripathi.vercel.app/ and https://github.com/anish3565/100x_Voice_Agent_Anish_Tripathi"
+    monkeypatch.setattr(db, "fetch_sections", lambda: [("Projects", section, True)])
+    knowledge_store.clear_cache()
     stub_llm(monkeypatch, f"You can try my voice bot at {url}.")
     body = client.post("/chat", json={"session_id": SESSION_ID, "message": "Can I see your voice bot?"}).json()
     assert body["outcome"] == "answered"
