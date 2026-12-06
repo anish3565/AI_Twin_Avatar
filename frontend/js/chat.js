@@ -25,8 +25,11 @@ const SPEECH_CHUNK_MAX = 200;
 const ECHO_TAIL_MS = 500;
 const ECHO_WINDOW_MS = 3000;
 const COMMIT_MS = 600;
-const BARGE_LEVEL = 0.22;
-const BARGE_MS = 250;
+// Speaking over the bot: the mic level must stay above BARGE_LEVEL for BARGE_MS while the bot talks.
+// Echo cancellation weakens the visitor's voice during playback, so the level is lower than raw speech.
+const BARGE_LEVEL = 0.12;
+const BARGE_MS = 150;
+const DEBUG_LEVELS = new URLSearchParams(location.search).has("debug");
 const MAX_FAILURES = 3;
 
 let sessionId = null;
@@ -312,6 +315,7 @@ function setLevel(level) {
 }
 
 function watchBargeIn(level) {
+  if (DEBUG_LEVELS && botSpeaking) console.log("mic level while bot speaks", level.toFixed(3));
   if (!botSpeaking || level < BARGE_LEVEL) {
     loudSince = null;
     return;
