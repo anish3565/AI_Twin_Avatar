@@ -66,9 +66,8 @@ async def harden(request: Request, call_next):
     return response
 
 
-_admin_path = admin.admin_path()
-if _admin_path:
-    app.include_router(admin.router, prefix=f"/{_admin_path}")
+if admin.admin_enabled():
+    app.include_router(admin.router, prefix=f"/{admin.ADMIN_PREFIX}")
 
 
 def contact_line() -> str:
