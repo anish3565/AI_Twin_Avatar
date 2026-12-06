@@ -1,0 +1,214 @@
+"""Admin page for the bot's knowledge sections.
+
+The page lives at a secret path (ADMIN_PATH), so it is not linked from anywhere and is hard to find.
+Login is one shared password (ADMIN_PASSWORD) and a signed, HttpOnly cookie that expires after a few hours.
+If any of ADMIN_PATH, ADMIN_PASSWORD or ADMIN_SECRET is missing, none of these routes exist.
+"""
+
+import hashlib
+import hmac
+import os
+import re
+import time
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import db, knowledge_store, llm
+from .admin_page import PAGE_HTML, PAGE_JS
+from .guard import BLOCKED_REPLY, clean_question, looks_like_injection, reply_is_safe, strip_trailing_unknown
+from .prompt import UNKNOWN_TOKEN, build_messages
+from .ratelimit import RateLimiter
+
+COOKIE_NAME = "tw_admin"
+SESSION_SECONDS = 8 * 60 * 60
+PAGE_HEADERS = {
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "
+        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+}
+
+login_limiter = RateLimiter(limit=5, window_seconds=900)
+test_limiter = RateLimiter(limit=30, window_seconds=600)
+
+router = APIRouter()
+
+
+def _env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def admin_path() -> str | None:
+    """The secret path, or None if the admin page is not configured."""
+    path = _env("ADMIN_PATH").strip("/")
+    if not (re.fullmatch(r"[A-Za-z0-9-]{16,80}", path) and _env("ADMIN_PASSWORD") and _env("ADMIN_SECRET")):
+        return None
+    return path
+
+
+def _sign(expires: int) -> str:
+    key = _env("ADMIN_SECRET").encode()
+    signature = hmac.new(key, str(expires).encode(), hashlib.sha256).hexdigest()
+    return f"{expires}.{signature}"
+
+
+def _session_is_valid(token: str | None) -> bool:
+    if not token or "." not in token:
+        return False
+    expires_text, signature = token.split(".", 1)
+    if not expires_text.isdigit() or int(expires_text) < time.time():
+        return False
+    return hmac.compare_digest(signature, _sign(int(expires_text)).split(".", 1)[1])
+
+
+def require_admin(request: Request) -> None:
+    if not _session_is_valid(request.cookies.get(COOKIE_NAME)):
+        raise HTTPException(status_code=401, detail="Log in first.")
+
+
+def require_json(request: Request) -> None:
+    # Browsers cannot send JSON from another site without a permission check, so this blocks cross-site posts.
+    if "application/json" not in request.headers.get("content-type", ""):
+        raise HTTPException(status_code=415, detail="Send JSON.")
+
+
+def _client_key(request: Request) -> str:
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip
+    return request.client.host if request.client else "unknown"
+
+
+class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(min_length=1, max_length=200)
+
+
+class SectionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=4000)
+    enabled: bool = True
+
+
+class TestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=1000)
+
+
+class TestOut(BaseModel):
+    outcome: Literal["answered", "unknown", "refused", "error"]
+    reply: str
+    provider: str | None
+
+
+@router.get("/", response_class=HTMLResponse)
+async def page() -> HTMLResponse:
+    return HTMLResponse(PAGE_HTML, headers=PAGE_HEADERS)
+
+
+@router.get("/app.js")
+async def script() -> Response:
+    return Response(PAGE_JS, media_type="application/javascript", headers=PAGE_HEADERS)
+
+
+@router.post("/api/login", dependencies=[Depends(require_json)])
+async def login(body: LoginIn, request: Request) -> JSONResponse:
+    if not login_limiter.allow(_client_key(request)):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
+    expected = _env("ADMIN_PASSWORD").encode()
+    if not hmac.compare_digest(body.password.encode(), expected):
+        raise HTTPException(status_code=401, detail="Wrong password.")
+    response = JSONResponse({"ok": True}, headers=PAGE_HEADERS)
+    response.set_cookie(
+        COOKIE_NAME,
+        _sign(int(time.time()) + SESSION_SECONDS),
+        max_age=SESSION_SECONDS,
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path="/",
+    )
+    return response
+
+
+@router.post("/api/logout")
+async def logout() -> JSONResponse:
+    response = JSONResponse({"ok": True}, headers=PAGE_HEADERS)
+    response.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@router.get("/api/me", dependencies=[Depends(require_admin)])
+async def me(request: Request) -> dict:
+    return {"ok": True}
+
+
+@router.get("/api/sections", dependencies=[Depends(require_admin)])
+async def sections(request: Request) -> dict:
+    return {"sections": db.list_sections()}
+
+
+@router.post("/api/sections", dependencies=[Depends(require_admin), Depends(require_json)])
+async def create(body: SectionIn, request: Request) -> dict:
+    section_id = db.create_section(clean_question(body.title), body.body.strip(), body.enabled)
+    knowledge_store.clear_cache()
+    return {"id": section_id}
+
+
+@router.put("/api/sections/{section_id}", dependencies=[Depends(require_admin), Depends(require_json)])
+async def update(section_id: str, body: SectionIn, request: Request) -> dict:
+    if not db.update_section(section_id, clean_question(body.title), body.body.strip(), body.enabled):
+        raise HTTPException(status_code=404, detail="Section not found.")
+    knowledge_store.clear_cache()
+    return {"ok": True}
+
+
+@router.delete("/api/sections/{section_id}", dependencies=[Depends(require_admin), Depends(require_json)])
+async def delete(section_id: str, request: Request) -> dict:
+    if not db.delete_section(section_id):
+        raise HTTPException(status_code=404, detail="Section not found.")
+    knowledge_store.clear_cache()
+    return {"ok": True}
+
+
+@router.get("/api/sections/{section_id}/history", dependencies=[Depends(require_admin)])
+async def history(section_id: str, request: Request) -> dict:
+    return {"versions": db.list_history(section_id)}
+
+
+@router.post("/api/sections/{section_id}/restore/{history_id}", dependencies=[Depends(require_admin), Depends(require_json)])
+async def restore(section_id: str, history_id: str, request: Request) -> dict:
+    if not db.restore_version(section_id, history_id):
+        raise HTTPException(status_code=404, detail="Version not found.")
+    knowledge_store.clear_cache()
+    return {"ok": True}
+
+
+@router.post("/api/test", response_model=TestOut, dependencies=[Depends(require_admin), Depends(require_json)])
+async def test_question(body: TestIn, request: Request) -> TestOut:
+    """Answer a question with the live sections, without saving anything to the visitor tables."""
+    if not test_limiter.allow(_client_key(request)):
+        raise HTTPException(status_code=429, detail="Too many test questions. Try again in a few minutes.")
+    question = clean_question(body.question)
+    if looks_like_injection(question):
+        return TestOut(outcome="refused", reply=BLOCKED_REPLY, provider=None)
+    knowledge = await knowledge_store.current_knowledge()
+    try:
+        result = await llm.complete(build_messages(question, knowledge))
+    except Exception:
+        return TestOut(outcome="error", reply="The model could not answer right now.", provider=None)
+    text = strip_trailing_unknown(result.text.strip())
+    if text.upper().startswith(UNKNOWN_TOKEN):
+        return TestOut(outcome="unknown", reply="The bot would say it does not know this.", provider=result.provider)
+    if not reply_is_safe(text, knowledge):
+        return TestOut(outcome="refused", reply="The reply guard would block this answer.", provider=result.provider)
+    return TestOut(outcome="answered", reply=text, provider=result.provider)
