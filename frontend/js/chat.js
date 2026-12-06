@@ -38,6 +38,7 @@ let flowStep = -1;
 const answers = {};
 
 const readAloud = document.getElementById("read-aloud");
+const interruptOn = document.getElementById("interrupt");
 const mic = document.getElementById("mic");
 const orbWrap = document.getElementById("orb-wrap");
 const orb = document.getElementById("orb");
@@ -153,6 +154,17 @@ function chunkForSpeech(text) {
   return chunks;
 }
 
+// The browser says when speech has really stopped. Timers only estimate, so wait for this before releasing the mic.
+// The cap stops a stuck browser queue from holding the mic forever.
+const MAX_SPEECH_WAIT_MS = 120000;
+function whenBotQuiet(done, waited = 0) {
+  if (canSpeak && speechSynthesis.speaking && waited < MAX_SPEECH_WAIT_MS) {
+    setTimeout(() => whenBotQuiet(done, waited + 200), 200);
+    return;
+  }
+  done();
+}
+
 function speechBudgetMs(chars) {
   return Math.max(3000, chars * 80) + 3000;
 }
@@ -221,10 +233,12 @@ function speakText(text) {
   pendingChunks = chunks.length;
   holdMic();
   const markDone = () => {
-    if (token !== speechToken) return;
-    botSpeaking = false;
-    speechEndedAt = performance.now();
-    releaseMic();
+    whenBotQuiet(() => {
+      if (token !== speechToken) return;
+      botSpeaking = false;
+      speechEndedAt = performance.now();
+      releaseMic();
+    });
   };
   setTimeout(markDone, estimatedSpeechMs(chunks) + ECHO_TAIL_MS);
   for (const chunk of chunks) {
@@ -249,10 +263,12 @@ function startStreamSpeech() {
 }
 
 function markSpeechDone(speech) {
-  if (speech.token !== speechToken) return;
-  botSpeaking = false;
-  speechEndedAt = performance.now();
-  releaseMic();
+  whenBotQuiet(() => {
+    if (speech.token !== speechToken) return;
+    botSpeaking = false;
+    speechEndedAt = performance.now();
+    releaseMic();
+  });
 }
 
 function speakAppend(speech, text) {
@@ -316,7 +332,7 @@ function setLevel(level) {
 
 function watchBargeIn(level) {
   if (DEBUG_LEVELS && botSpeaking) console.log("mic level while bot speaks", level.toFixed(3));
-  if (!botSpeaking || level < BARGE_LEVEL) {
+  if (!interruptOn.checked || !botSpeaking || level < BARGE_LEVEL) {
     loudSince = null;
     return;
   }
