@@ -29,6 +29,7 @@ const COMMIT_MS = 600;
 // Echo cancellation weakens the visitor's voice during playback, so the level is lower than raw speech.
 const BARGE_LEVEL = 0.12;
 const BARGE_MS = 150;
+const BARGE_GAP_MS = 300;
 const DEBUG_LEVELS = new URLSearchParams(location.search).has("debug");
 const MAX_FAILURES = 3;
 
@@ -330,14 +331,22 @@ function setLevel(level) {
   orb.style.setProperty("--level", level.toFixed(3));
 }
 
+// Short pauses between words must not reset the count, so a quiet gap only restarts it after BARGE_GAP_MS.
+let lastLoudAt = 0;
 function watchBargeIn(level) {
   if (DEBUG_LEVELS && botSpeaking) console.log("mic level while bot speaks", level.toFixed(3));
-  if (!interruptOn.checked || !botSpeaking || level < BARGE_LEVEL) {
+  if (!interruptOn.checked || !botSpeaking) {
     loudSince = null;
     return;
   }
-  if (loudSince === null) loudSince = performance.now();
-  if (performance.now() - loudSince >= BARGE_MS) {
+  const now = performance.now();
+  if (level >= BARGE_LEVEL) {
+    lastLoudAt = now;
+    if (loudSince === null) loudSince = now;
+  } else if (loudSince !== null && now - lastLoudAt > BARGE_GAP_MS) {
+    loudSince = null;
+  }
+  if (loudSince !== null && now - loudSince >= BARGE_MS) {
     loudSince = null;
     stopSpeaking();
   }
