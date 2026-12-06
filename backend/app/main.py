@@ -236,10 +236,15 @@ async def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> C
             if text.upper().startswith(UNKNOWN_TOKEN):
                 outcome = "unknown"
                 reply = f"I don't have that information yet. {contact_line()}".strip()
-            elif not reply_is_safe(text, knowledge) or (spoken and len(text) > VOICE_REPLY_CHARS):
+            elif not reply_is_safe(text, knowledge):
                 outcome, reply = "refused", SAFE_FALLBACK_REPLY
             else:
-                outcome, reply = "answered", text
+                if spoken:
+                    text = trim_to_limit(text, VOICE_REPLY_CHARS)
+                if text:
+                    outcome, reply = "answered", text
+                else:
+                    outcome, reply = "refused", SAFE_FALLBACK_REPLY
         except Exception as exc:
             outcome = "error"
             error_type = type(exc).__name__
@@ -284,14 +289,30 @@ def _complete_sentences(buffer: str) -> tuple[list[str], str]:
     return sentences, buffer[start:]
 
 
-def _accept(sentences: list[str], spoken: list[str], limit: int, knowledge: str) -> tuple[list[str], bool]:
+def trim_to_limit(text: str, limit: int) -> str:
+    """Keep whole sentences from the start of a spoken reply while they fit within the limit."""
+    sentences, rest = _complete_sentences(text)
+    if rest.strip():
+        sentences.append(rest.strip())
+    kept: list[str] = []
+    for sentence in sentences:
+        if len(" ".join([*kept, sentence])) > limit:
+            break
+        kept.append(sentence)
+    return " ".join(kept)
+
+
+def _accept(sentences: list[str], spoken: list[str], limit: int, knowledge: str) -> tuple[list[str], str]:
+    """Returns the accepted sentences and "ok", "full" (stop at the spoken limit) or "unsafe"."""
     accepted = []
     for sentence in sentences:
-        if not reply_is_safe(sentence, knowledge) or len(" ".join([*spoken, sentence])) > limit:
-            return accepted, False
+        if not reply_is_safe(sentence, knowledge):
+            return accepted, "unsafe"
+        if len(" ".join([*spoken, sentence])) > limit:
+            return accepted, "full"
         spoken.append(sentence)
         accepted.append(sentence)
-    return accepted, True
+    return accepted, "ok"
 
 
 def _is_unknown(text: str) -> bool:
@@ -304,6 +325,7 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
     pending = ""
     full = ""
     decided = False
+    stopped = False  # True once the spoken reply has reached its limit
     limit = VOICE_REPLY_CHARS if state["voice"] else MAX_REPLY_CHARS
     try:
         if looks_like_injection(question):
@@ -322,28 +344,28 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
                         if _is_unknown(full):
                             state.update(outcome="unknown", reply=f"I don't have that information yet. {contact_line()}".strip())
                             break
-                    if len(full) > limit:
-                        state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY)
-                        break
-                    complete, pending = _complete_sentences(pending)
-                    accepted, ok = _accept(complete, spoken, limit, knowledge)
-                    for sentence in accepted:
-                        yield _line({"type": "sentence", "text": sentence})
-                    if not ok:
-                        state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY)
-                        break
+                    if not stopped:
+                        complete, pending = _complete_sentences(pending)
+                        accepted, status = _accept(complete, spoken, limit, knowledge)
+                        for sentence in accepted:
+                            yield _line({"type": "sentence", "text": sentence})
+                        if status == "unsafe":
+                            state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY)
+                            break
+                        stopped = status == "full"
 
             if state["outcome"] is None and not decided and _is_unknown(full):
                 state.update(outcome="unknown", reply=f"I don't have that information yet. {contact_line()}".strip())
 
-            if state["outcome"] is None:
+            if state["outcome"] is None and not stopped:
                 final_text = strip_trailing_unknown(pending.strip())
-                accepted, ok = _accept([final_text] if final_text else [], spoken, limit, knowledge)
+                accepted, status = _accept([final_text] if final_text else [], spoken, limit, knowledge)
                 for sentence in accepted:
                     yield _line({"type": "sentence", "text": sentence})
-                if not ok:
+                if status == "unsafe" or (status == "full" and not spoken):
                     state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY)
-                elif not spoken:
+            if state["outcome"] is None:
+                if not spoken:
                     state.update(outcome="error", error_type="EmptyReply", reply=f"Sorry, I couldn't answer right now. {contact_line()}".strip())
                 else:
                     state.update(outcome="answered", reply=" ".join(spoken))
