@@ -634,6 +634,7 @@ function parseConsent(message) {
 async function handleFlow(message) {
   if (message.toLowerCase() === "skip") {
     endFlow("No problem. Ask me anything about my experience, projects or education.");
+    showShareHint();
     return;
   }
   if (flowStep === 0) {
@@ -643,6 +644,7 @@ async function handleFlow(message) {
       addMessage(FIELDS[0][1], "bot");
     } else if (consent === false) {
       endFlow(NO_SHARE_REPLY);
+      showShareHint();
     } else {
       addMessage("Please reply yes or no.", "bot");
     }
@@ -807,6 +809,27 @@ stageMain.addEventListener("touchmove", (event) => {
 }, { passive: true });
 
 historyBtn.addEventListener("click", () => setHistory(!isHistoryOpen()));
+
+// Shown after someone declines the details: a dimmed page with a small guide bubble.
+const shareHint = document.getElementById("share-hint");
+const shareHintOk = document.getElementById("share-hint-ok");
+
+function showShareHint() {
+  shareHint.hidden = false;
+  shareHintOk.focus();
+}
+
+function hideShareHint() {
+  shareHint.hidden = true;
+}
+
+shareHintOk.addEventListener("click", hideShareHint);
+shareHint.addEventListener("click", (event) => {
+  if (event.target === shareHint) hideShareHint();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !shareHint.hidden) hideShareHint();
+});
 
 // Yes and No buttons under the details prompt, so nobody has to type a reply.
 // They act exactly like typing "yes" or "no". The row goes as soon as anything is sent.
