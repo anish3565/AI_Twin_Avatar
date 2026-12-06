@@ -676,6 +676,7 @@ function rememberTurn(question, reply) {
 
 async function sendMessage(message, voice = false) {
   stopSpeaking();
+  document.querySelectorAll(".consent-choices").forEach((row) => row.remove());
   setHistory(false);
   addMessage(message, "user");
   busy = true;
@@ -807,6 +808,25 @@ stageMain.addEventListener("touchmove", (event) => {
 
 historyBtn.addEventListener("click", () => setHistory(!isHistoryOpen()));
 
+// Yes and No buttons under the details prompt, so nobody has to type a reply.
+// They act exactly like typing "yes" or "no". The row goes as soon as anything is sent.
+function addConsentChoices() {
+  const row = document.createElement("div");
+  row.className = "msg consent-choices";
+  const yes = document.createElement("button");
+  yes.type = "button";
+  yes.textContent = "Yes, share my details";
+  const no = document.createElement("button");
+  no.type = "button";
+  no.className = "secondary";
+  no.textContent = "No, skip";
+  yes.addEventListener("click", () => sendMessage("yes"));
+  no.addEventListener("click", () => sendMessage("no"));
+  row.append(yes, no);
+  log.appendChild(row);
+  log.scrollTop = log.scrollHeight;
+}
+
 // First visit: greeting and the details prompt, then the chosen mode.
 function startChat(mode) {
   chatStarted = true;
@@ -815,6 +835,7 @@ function startChat(mode) {
   applyMode(mode);
   addMessage("Hi, I'm Anish's AI twin. Ask me about my experience, projects or education.", "bot");
   addMessage(CONSENT_PROMPT, "bot");
+  addConsentChoices();
   flowStep = 0;
 }
 
