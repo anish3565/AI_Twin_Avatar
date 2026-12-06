@@ -28,7 +28,8 @@ from .guard import (
     strip_trailing_unknown,
 )
 from .notify import send_lead_alert
-from .prompt import UNKNOWN_TOKEN, build_messages, load_knowledge
+from .knowledge_store import current_knowledge
+from .prompt import UNKNOWN_TOKEN, build_messages
 from .ratelimit import RateLimiter
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -220,7 +221,8 @@ async def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> C
         outcome, reply = "refused", BLOCKED_REPLY
     else:
         try:
-            result = await llm.complete(build_messages(question, load_knowledge(), voice=spoken, history=recent_turns(body)))
+            knowledge = await current_knowledge()
+            result = await llm.complete(build_messages(question, knowledge, voice=spoken, history=recent_turns(body)))
             provider, model = result.provider, result.model
             prompt_tokens, completion_tokens = result.prompt_tokens, result.completion_tokens
             fallback_used = result.fallback_used
@@ -228,7 +230,7 @@ async def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> C
             if text.upper().startswith(UNKNOWN_TOKEN):
                 outcome = "unknown"
                 reply = f"I don't have that information yet. {contact_line()}".strip()
-            elif not reply_is_safe(text) or (spoken and len(text) > VOICE_REPLY_CHARS):
+            elif not reply_is_safe(text, knowledge) or (spoken and len(text) > VOICE_REPLY_CHARS):
                 outcome, reply = "refused", SAFE_FALLBACK_REPLY
             else:
                 outcome, reply = "answered", text
@@ -276,10 +278,10 @@ def _complete_sentences(buffer: str) -> tuple[list[str], str]:
     return sentences, buffer[start:]
 
 
-def _accept(sentences: list[str], spoken: list[str], limit: int) -> tuple[list[str], bool]:
+def _accept(sentences: list[str], spoken: list[str], limit: int, knowledge: str) -> tuple[list[str], bool]:
     accepted = []
     for sentence in sentences:
-        if not reply_is_safe(sentence) or len(" ".join([*spoken, sentence])) > limit:
+        if not reply_is_safe(sentence, knowledge) or len(" ".join([*spoken, sentence])) > limit:
             return accepted, False
         spoken.append(sentence)
         accepted.append(sentence)
@@ -292,6 +294,7 @@ def _is_unknown(text: str) -> bool:
 
 async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
     spoken: list[str] = []
+    knowledge = ""  # set once the knowledge is read; empty means no links are allowed
     pending = ""
     full = ""
     decided = False
@@ -300,7 +303,8 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
         if looks_like_injection(question):
             state.update(outcome="refused", reply=BLOCKED_REPLY)
         else:
-            messages = build_messages(question, load_knowledge(), voice=state["voice"], history=state["history"])
+            knowledge = await current_knowledge()
+            messages = build_messages(question, knowledge, voice=state["voice"], history=state["history"])
             async with aclosing(llm.stream(messages, state)) as deltas:
                 async for delta in deltas:
                     full += delta
@@ -316,7 +320,7 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
                         state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY)
                         break
                     complete, pending = _complete_sentences(pending)
-                    accepted, ok = _accept(complete, spoken, limit)
+                    accepted, ok = _accept(complete, spoken, limit, knowledge)
                     for sentence in accepted:
                         yield _line({"type": "sentence", "text": sentence})
                     if not ok:
@@ -328,7 +332,7 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
 
             if state["outcome"] is None:
                 final_text = strip_trailing_unknown(pending.strip())
-                accepted, ok = _accept([final_text] if final_text else [], spoken, limit)
+                accepted, ok = _accept([final_text] if final_text else [], spoken, limit, knowledge)
                 for sentence in accepted:
                     yield _line({"type": "sentence", "text": sentence})
                 if not ok:

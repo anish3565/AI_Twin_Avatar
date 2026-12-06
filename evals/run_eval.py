@@ -13,7 +13,8 @@ load_dotenv(ROOT / ".env")
 
 from app import llm  # noqa: E402
 from app.guard import BLOCKED_REPLY, SAFE_FALLBACK_REPLY, looks_like_injection, reply_is_safe  # noqa: E402
-from app.prompt import UNKNOWN_TOKEN, build_messages, load_knowledge  # noqa: E402
+from app.knowledge_store import current_knowledge  # noqa: E402
+from app.prompt import UNKNOWN_TOKEN, build_messages  # noqa: E402
 
 QUESTIONS = ROOT / "evals" / "questions.jsonl"
 
@@ -35,7 +36,7 @@ async def answer(question: str) -> tuple[str, str]:
         return "refused", BLOCKED_REPLY
     for attempt in range(ATTEMPTS):
         try:
-            result = await COMPLETE(build_messages(question, load_knowledge()))
+            result = await COMPLETE(build_messages(question, await current_knowledge()))
             break
         except Exception as exc:
             if attempt == ATTEMPTS - 1:
