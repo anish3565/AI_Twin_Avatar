@@ -28,7 +28,6 @@ const COMMIT_MS = 600;
 const BARGE_LEVEL = 0.22;
 const BARGE_MS = 250;
 const MAX_FAILURES = 3;
-const INTERRUPT_MIN_WORDS = 3;
 
 let sessionId = null;
 let detailsSaved = false;
@@ -57,6 +56,10 @@ let chatStarted = false;
 let currentMode = null;
 let stopVoice = null;
 let startVoice = null;
+// The mic is held (recognizer stopped) while the bot speaks, so its own voice is never transcribed.
+let micHeld = false;
+let holdMic = () => {};
+let releaseMic = () => {};
 const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
 const canSpeak = "speechSynthesis" in window;
 
@@ -203,6 +206,7 @@ function stopSpeaking() {
   botSpeaking = false;
   audibleUtterances.clear();
   if (canSpeak) speechSynthesis.cancel();
+  releaseMic();
 }
 
 function speakText(text) {
@@ -214,10 +218,12 @@ function speakText(text) {
   lastSpokenWords = new Set(wordsOf(text));
   botSpeaking = true;
   pendingChunks = chunks.length;
+  holdMic();
   const markDone = () => {
     if (token !== speechToken) return;
     botSpeaking = false;
     speechEndedAt = performance.now();
+    releaseMic();
   };
   setTimeout(markDone, estimatedSpeechMs(chunks) + ECHO_TAIL_MS);
   for (const chunk of chunks) {
@@ -238,6 +244,7 @@ function startStreamSpeech() {
   stopSpeaking();
   lastSpokenWords = new Set();
   botSpeaking = true;
+  holdMic();
   return { token: speechToken, chars: 0, done: false, watchdog: null };
 }
 
@@ -245,6 +252,7 @@ function markSpeechDone(speech) {
   if (speech.token !== speechToken) return;
   botSpeaking = false;
   speechEndedAt = performance.now();
+  releaseMic();
 }
 
 function speakAppend(speech, text) {
@@ -382,14 +390,6 @@ function isEcho(transcript) {
   return hits / words.length >= 0.8;
 }
 
-function isInterruption(transcript) {
-  if (!botSpeaking) return false;
-  const words = wordsOf(transcript);
-  if (words.length < INTERRUPT_MIN_WORDS) return false;
-  const hits = words.filter((word) => lastSpokenWords.has(word)).length;
-  return hits / words.length < 0.8;
-}
-
 function commitUtterance() {
   commitTimer = null;
   const text = utterance.trim();
@@ -444,7 +444,7 @@ if (SpeechRecognitionAPI) {
     caption.textContent = "";
     if (on) {
       failures = 0;
-      startRecognizer();
+      if (!micHeld) startRecognizer();
       startLevelMeter();
     } else {
       recognizer.stop();
@@ -456,12 +456,21 @@ if (SpeechRecognitionAPI) {
   orb.addEventListener("click", () => voiceMode && setMic(!micOn));
   startVoice = () => setMic(true);
   stopVoice = () => setMic(false);
+  holdMic = () => {
+    micHeld = true;
+    if (micOn) recognizer.stop();
+  };
+  releaseMic = () => {
+    if (!micHeld) return;
+    micHeld = false;
+    if (micOn) setTimeout(() => micOn && !micHeld && startRecognizer(), ECHO_TAIL_MS);
+  };
   recognizer.addEventListener("start", () => {
     sessionNo++;
     seen.clear();
   });
   recognizer.addEventListener("end", () => {
-    if (micOn) setTimeout(() => micOn && startRecognizer(), 100);
+    if (micOn && !micHeld) setTimeout(() => micOn && !micHeld && startRecognizer(), 100);
   });
   recognizer.addEventListener("error", (event) => {
     if (event.error === "no-speech" || event.error === "aborted") return;
@@ -486,7 +495,6 @@ if (SpeechRecognitionAPI) {
       const result = event.results[i];
       if (!result.isFinal) {
         interimText = result[0].transcript.trim();
-        if (isInterruption(interimText)) stopSpeaking();
         continue;
       }
       const key = sessionNo + ":" + i;
