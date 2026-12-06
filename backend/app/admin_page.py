@@ -60,6 +60,15 @@ PAGE_HTML = r"""<!doctype html>
         <input id="password" type="password" autocomplete="current-password" required>
         <div class="row"><button type="submit">Log in</button></div>
       </form>
+      <form id="code-form" class="field hidden">
+        <p class="muted">We emailed a 6-digit code to the admin address. It expires in 10 minutes.</p>
+        <label for="code">Code from email</label>
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <div class="row">
+          <button type="submit">Confirm</button>
+          <button type="button" class="secondary" id="code-back">Start again</button>
+        </div>
+      </form>
       <p id="login-status" class="status error" role="alert"></p>
     </section>
 
@@ -363,16 +372,42 @@ PAGE_JS = r"""(function () {
     }).then(function () { button.disabled = false; });
   }
 
+  function showCodeStep() {
+    $("login-form").classList.add("hidden");
+    $("code-form").classList.remove("hidden");
+    $("code").value = "";
+    $("code").focus();
+  }
+
+  function showPasswordStep() {
+    $("code-form").classList.add("hidden");
+    $("login-form").classList.remove("hidden");
+    $("password").focus();
+  }
+
   function login(event) {
     event.preventDefault();
     var status = $("login-status");
     setStatus(status, "Checking...");
     call("POST", "api/login", { password: $("password").value }).then(function () {
       $("password").value = "";
+      setStatus(status, "Code sent to your email.", "ok");
+      showCodeStep();
+    }).catch(function (err) {
+      setStatus(status, err.message, "error");
+    });
+  }
+
+  function confirmCode(event) {
+    event.preventDefault();
+    var status = $("login-status");
+    setStatus(status, "Checking...");
+    call("POST", "api/login/code", { code: $("code").value.trim() }).then(function () {
       setStatus(status, "");
       showEditor();
     }).catch(function (err) {
       setStatus(status, err.message, "error");
+      if (err.status === 401 && /expired|Log in/.test(err.message)) showPasswordStep();
     });
   }
 
@@ -385,6 +420,8 @@ PAGE_JS = r"""(function () {
   }
 
   $("login-form").addEventListener("submit", login);
+  $("code-form").addEventListener("submit", confirmCode);
+  $("code-back").addEventListener("click", function () { setStatus($("login-status"), ""); showPasswordStep(); });
   $("logout").addEventListener("click", logout);
   $("add").addEventListener("click", function () { openForm(null); });
   $("cancel").addEventListener("click", closeForm);

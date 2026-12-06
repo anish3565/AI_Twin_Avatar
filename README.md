@@ -76,14 +76,20 @@ Set these in `.env` locally, or in the Vercel project settings when deployed. Ne
 | `TELEGRAM_CHAT_ID` | No | Chat that receives lead alerts |
 | `ADMIN_PATH` | No | Secret path of the knowledge admin page (16 or more letters, digits or dashes). Leave unset to turn the page off |
 | `ADMIN_PASSWORD` | No | Password for the admin page |
-| `ADMIN_SECRET` | No | Random key that signs admin login sessions. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `ADMIN_SECRET` | No | Random key that signs admin login sessions and codes. Generate one with `python -c "import secrets; print(secrets.token_hex(32))"` |
+| `ADMIN_EMAIL` | No | Address that receives the admin login code (only needed for the admin page) |
+| `SMTP_HOST` | No | Mail server for the login code, for example `smtp.gmail.com` |
+| `SMTP_PORT` | No | `587` (STARTTLS, default) or `465` (SSL) |
+| `SMTP_USER` | No | Mail account that sends the code |
+| `SMTP_PASSWORD` | No | Password or app password for `SMTP_USER` |
+| `SMTP_FROM` | No | Sender address. Defaults to `SMTP_USER` |
 
 ## Database setup
 
 - **New database:** run `db/schema.sql`, then `db/views.sql`.
 - **Existing database:** run each file in `db/migrations/` in order. `001_message_mode.sql` adds the `messages.mode` column that records whether a question was asked in avatar, voice or text mode. `002_knowledge_sections.sql` creates the tables the bot answers from.
 - **Knowledge import (once):** `python scripts/import_knowledge.py` copies the Markdown files in `knowledge/` into the `knowledge_sections` table. It does nothing if the table already has rows.
-- **Admin page:** open `https://<backend>/<ADMIN_PATH>/` and log in with `ADMIN_PASSWORD`. Edit, add, hide or delete sections, see earlier versions and restore them, and use the test box. The page is not linked anywhere and sends `noindex`. It needs all three admin variables set.
+- **Admin page:** open `https://<backend>/<ADMIN_PATH>/`, enter `ADMIN_PASSWORD`, then the 6-digit code emailed to `ADMIN_EMAIL`. Edit, add, hide or delete sections, see earlier versions and restore them, and use the test box. The page is not linked anywhere and sends `noindex`. It stays off until the admin, secret and email variables are all set. Run `db/migrations/003_admin_login_codes.sql` before using it.
 - **Changing knowledge:** edit the table, not the files. The bot reads it at runtime, and it falls back to the files only if the database cannot be read.
 
 ## Tests
