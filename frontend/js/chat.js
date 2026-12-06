@@ -56,6 +56,10 @@ let chatStarted = false;
 let currentMode = null;
 let stopVoice = null;
 let startVoice = null;
+// The mic is held (recognizer stopped) while the bot speaks, so its own voice is never transcribed.
+let micHeld = false;
+let holdMic = () => {};
+let releaseMic = () => {};
 const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
 const canSpeak = "speechSynthesis" in window;
 
@@ -201,6 +205,7 @@ function stopSpeaking() {
   botSpeaking = false;
   audibleUtterances.clear();
   if (canSpeak) speechSynthesis.cancel();
+  releaseMic();
 }
 
 function speakText(text) {
@@ -211,10 +216,12 @@ function speakText(text) {
   const token = speechToken;
   botSpeaking = true;
   pendingChunks = chunks.length;
+  holdMic();
   const markDone = () => {
     if (token !== speechToken) return;
     botSpeaking = false;
     speechEndedAt = performance.now();
+    releaseMic();
   };
   setTimeout(markDone, estimatedSpeechMs(chunks) + ECHO_TAIL_MS);
   for (const chunk of chunks) {
@@ -234,6 +241,7 @@ function speakText(text) {
 function startStreamSpeech() {
   stopSpeaking();
   botSpeaking = true;
+  holdMic();
   return { token: speechToken, chars: 0, done: false, watchdog: null };
 }
 
@@ -241,6 +249,7 @@ function markSpeechDone(speech) {
   if (speech.token !== speechToken) return;
   botSpeaking = false;
   speechEndedAt = performance.now();
+  releaseMic();
 }
 
 function speakAppend(speech, text) {
@@ -423,7 +432,7 @@ if (SpeechRecognitionAPI) {
     caption.textContent = "";
     if (on) {
       failures = 0;
-      startRecognizer();
+      if (!micHeld) startRecognizer();
       startLevelMeter();
     } else {
       recognizer.stop();
@@ -435,12 +444,21 @@ if (SpeechRecognitionAPI) {
   orb.addEventListener("click", () => voiceMode && setMic(!micOn));
   startVoice = () => setMic(true);
   stopVoice = () => setMic(false);
+  holdMic = () => {
+    micHeld = true;
+    if (micOn) recognizer.stop();
+  };
+  releaseMic = () => {
+    if (!micHeld) return;
+    micHeld = false;
+    if (micOn) setTimeout(() => micOn && !micHeld && startRecognizer(), ECHO_TAIL_MS);
+  };
   recognizer.addEventListener("start", () => {
     sessionNo++;
     seen.clear();
   });
   recognizer.addEventListener("end", () => {
-    if (micOn) setTimeout(() => micOn && startRecognizer(), 100);
+    if (micOn && !micHeld) setTimeout(() => micOn && !micHeld && startRecognizer(), 100);
   });
   recognizer.addEventListener("error", (event) => {
     if (event.error === "no-speech" || event.error === "aborted") return;
@@ -472,7 +490,7 @@ if (SpeechRecognitionAPI) {
       seen.add(key);
       const transcript = result[0].transcript.trim();
       // Anything heard while the bot speaks, or just after, is likely its own voice: never send it.
-      if (!transcript || botSpeaking || performance.now() - speechEndedAt < ECHO_WINDOW_MS) continue;
+      if (!transcript || botSpeaking) continue;
       queueTranscript(transcript);
     }
     caption.textContent = interimText;
