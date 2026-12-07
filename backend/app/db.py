@@ -241,6 +241,133 @@ def delete_admin_session(session_id: str) -> None:
         conn.execute("delete from admin_sessions where id = %s", (session_id,))
 
 
+def count_sessions() -> int:
+    with _connect() as conn:
+        return conn.execute("select count(*) from sessions").fetchone()[0]
+
+
+def list_visitor_sessions(limit: int, offset: int) -> list[dict]:
+    """Newest visits first. Visitors who skipped the form have no name or company."""
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            select s.id, s.started_at, s.message_count, s.voice_used, s.invite_code,
+                   v.name, v.email, v.company, v.role, v.hiring_for, v.linkedin_url,
+                   (select m.question from messages m where m.session_id = s.id
+                    order by m.created_at desc limit 1)
+            from sessions s
+            left join visitors v on v.id = s.visitor_id
+            order by s.started_at desc
+            limit %s offset %s
+            """,
+            (limit, offset),
+        ).fetchall()
+    return [
+        {
+            "id": str(r[0]), "started_at": r[1].isoformat(), "message_count": r[2], "voice_used": r[3],
+            "invite_code": r[4], "name": r[5], "email": r[6], "company": r[7], "role": r[8],
+            "hiring_for": r[9], "linkedin_url": r[10], "last_question": r[11],
+        }
+        for r in rows
+    ]
+
+
+def session_messages(session_id: str) -> list[dict]:
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            select id, question, reply, outcome, provider, total_ms, mode, fallback_used, created_at, error_type
+            from messages where session_id = %s order by created_at
+            """,
+            (session_id,),
+        ).fetchall()
+    return [
+        {
+            "id": str(r[0]), "question": r[1], "reply": r[2], "outcome": r[3], "provider": r[4],
+            "total_ms": r[5], "mode": r[6], "fallback_used": r[7], "created_at": r[8].isoformat(),
+            "error_type": r[9],
+        }
+        for r in rows
+    ]
+
+
+def outcome_totals(days: int) -> dict:
+    with _connect() as conn:
+        counts = conn.execute(
+            """
+            select count(*),
+                   count(*) filter (where outcome = 'answered'),
+                   count(*) filter (where outcome = 'unknown'),
+                   count(*) filter (where outcome = 'refused'),
+                   count(*) filter (where outcome = 'error'),
+                   count(*) filter (where fallback_used),
+                   round(avg(total_ms))
+            from messages where created_at > now() - make_interval(days => %s)
+            """,
+            (days,),
+        ).fetchone()
+        visits = conn.execute(
+            """
+            select count(*), count(visitor_id) from sessions
+            where started_at > now() - make_interval(days => %s)
+            """,
+            (days,),
+        ).fetchone()
+        open_unknown = conn.execute("select count(*) from unknown_questions where resolved = false").fetchone()[0]
+    return {
+        "questions": counts[0], "answered": counts[1], "unknown": counts[2], "refused": counts[3],
+        "errors": counts[4], "fallbacks": counts[5], "avg_ms": int(counts[6]) if counts[6] is not None else None,
+        "visits": visits[0], "identified_visits": visits[1], "open_unknown_questions": open_unknown,
+    }
+
+
+def question_metrics(days: int, limit: int) -> list[dict]:
+    """The same question, asked with different spacing or capitals, counts as one question."""
+    with _connect() as conn:
+        rows = conn.execute(
+            r"""
+            select min(question), count(*),
+                   count(*) filter (where outcome = 'answered'),
+                   count(*) filter (where outcome = 'unknown'),
+                   count(*) filter (where outcome = 'refused'),
+                   count(*) filter (where outcome = 'error'),
+                   round(avg(total_ms)), max(created_at)
+            from messages
+            where created_at > now() - make_interval(days => %s)
+            group by lower(regexp_replace(trim(question), '\s+', ' ', 'g'))
+            order by count(*) desc, max(created_at) desc
+            limit %s
+            """,
+            (days, limit),
+        ).fetchall()
+    return [
+        {
+            "question": r[0], "asked": r[1], "answered": r[2], "unknown": r[3], "refused": r[4],
+            "errors": r[5], "avg_ms": int(r[6]) if r[6] is not None else None, "last_asked": r[7].isoformat(),
+        }
+        for r in rows
+    ]
+
+
+def usage_daily(days: int) -> list[dict]:
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            select day, provider, requests, tokens, errors, fallbacks
+            from api_usage_daily where day > current_date - %s
+            order by day, provider
+            """,
+            (days,),
+        ).fetchall()
+    return [
+        {
+            "day": r[0].isoformat(), "provider": r[1], "requests": int(r[2]), "tokens": int(r[3]),
+            "errors": int(r[4]), "fallbacks": int(r[5]),
+        }
+        for r in rows
+    ]
+
+
 def safe(fn, *args, **kwargs) -> None:
     try:
         fn(*args, **kwargs)

@@ -24,8 +24,8 @@ from .guard import (
     VOICE_REPLY_CHARS,
     clean_question,
     looks_like_injection,
-    reply_is_safe,
     strip_trailing_unknown,
+    unsafe_reason,
 )
 from .notify import send_lead_alert
 from .knowledge_store import current_knowledge
@@ -236,8 +236,9 @@ async def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> C
             if text.upper().startswith(UNKNOWN_TOKEN):
                 outcome = "unknown"
                 reply = f"I don't have that information yet. {contact_line()}".strip()
-            elif not reply_is_safe(text, knowledge):
+            elif (reason := unsafe_reason(text, knowledge)):
                 outcome, reply = "refused", SAFE_FALLBACK_REPLY
+                error_type = f"unsafe:{reason}"
             else:
                 if spoken:
                     text = trim_to_limit(text, VOICE_REPLY_CHARS)
@@ -305,11 +306,12 @@ def trim_to_limit(text: str, limit: int) -> str:
 
 
 def _accept(sentences: list[str], spoken: list[str], limit: int, knowledge: str) -> tuple[list[str], str]:
-    """Returns the accepted sentences and "ok", "full" (stop at the spoken limit) or "unsafe"."""
+    """Returns the accepted sentences and "ok", "full" (stop at the spoken limit) or "unsafe:<reason>"."""
     accepted = []
     for sentence in sentences:
-        if not reply_is_safe(sentence, knowledge):
-            return accepted, "unsafe"
+        reason = unsafe_reason(sentence, knowledge)
+        if reason:
+            return accepted, f"unsafe:{reason}"
         if len(" ".join([*spoken, sentence])) > limit:
             return accepted, "full"
         spoken.append(sentence)
@@ -351,8 +353,8 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
                         accepted, status = _accept(complete, spoken, limit, knowledge)
                         for sentence in accepted:
                             yield _line({"type": "sentence", "text": sentence})
-                        if status == "unsafe":
-                            state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY)
+                        if status.startswith("unsafe"):
+                            state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY, error_type=status)
                             break
                         stopped = status == "full"
 
@@ -364,8 +366,10 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
                 accepted, status = _accept([final_text] if final_text else [], spoken, limit, knowledge)
                 for sentence in accepted:
                     yield _line({"type": "sentence", "text": sentence})
-                if status == "unsafe" or (status == "full" and not spoken):
-                    state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY)
+                if status.startswith("unsafe") or (status == "full" and not spoken):
+                    # A first sentence over the spoken limit is refused as too long.
+                    reason = status if status.startswith("unsafe") else "unsafe:too_long"
+                    state.update(outcome="refused", reply=SAFE_FALLBACK_REPLY, error_type=reason)
             if state["outcome"] is None:
                 if not spoken:
                     state.update(outcome="error", error_type="EmptyReply", reply=f"Sorry, I couldn't answer right now. {contact_line()}".strip())
