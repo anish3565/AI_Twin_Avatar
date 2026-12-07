@@ -104,7 +104,7 @@ PAGE_HTML = r"""<!doctype html>
           <div class="row">
             <button type="submit" id="save">Save</button>
             <button type="button" class="secondary" id="cancel">Cancel</button>
-            <button type="button" class="danger hidden" id="delete">Delete</button>
+            <button type="button" class="danger hidden" id="delete" style="margin-left:auto">Delete</button>
             <button type="button" class="secondary hidden" id="history-toggle">Show history</button>
           </div>
         </form>
