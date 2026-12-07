@@ -671,11 +671,16 @@ function rememberTurn(question, reply) {
   lastReply = reply;
 }
 
+function collapseRepeatedWords(text) {
+  // Speech recognition sometimes repeats a word, with or without an ending ("project projects", "tell tell me").
+  return text.replace(/(\w{4,})\s+(\w*)/gi, "$1$2");
+}
+
 async function sendMessage(message, voice = false) {
   stopSpeaking();
   document.querySelectorAll(".consent-choices").forEach((row) => row.remove());
   setHistory(false);
-  addMessage(message, "user");
+  addMessage(collapseRepeatedWords(message), "user");
   busy = true;
   const thinking = addMessage("Thinking...", "thinking");
   try {
