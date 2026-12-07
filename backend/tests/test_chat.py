@@ -526,6 +526,15 @@ def test_stream_drops_trailing_unknown(monkeypatch, client, saved):
     assert "UNKNOWN" not in " ".join(e["text"] for e in events if e["type"] == "sentence")
 
 
+def test_stream_voice_list_without_full_stops_is_trimmed_not_refused(monkeypatch, client):
+    items = "\n".join(f"- Project number {n} does something useful" for n in range(1, 9))
+    stub_stream(monkeypatch, ["Here are my projects:\n" + items])
+    events = stream_events(client, "projects", voice=True)
+    assert events[-1]["outcome"] == "answered"
+    assert events[-1]["reply"].startswith("Here are my projects:\n- Project number 1")
+    assert len(events[-1]["reply"]) <= 400
+
+
 def test_stream_keeps_line_breaks_between_items(monkeypatch, client, saved):
     stub_stream(monkeypatch, ["Here are my projects:\n", "- Alpha does X.\n", "- Beta does Y."])
     events = stream_events(client, "What projects have you built?")
