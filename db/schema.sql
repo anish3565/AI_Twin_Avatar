@@ -92,3 +92,53 @@ alter table events enable row level security;
 -- No public policies. The backend connects with its own database credentials, which bypass row-level security.
 -- Anonymous or signed-in database users get no access.
 
+-- Admin page: login codes, sessions, and invited admins (see migrations 003, 005, 006).
+
+-- One-time codes for admin login. Only a keyed hash of each code is stored, never the code.
+create table if not exists admin_login_codes (
+    id          text primary key,
+    code_hash   text not null,
+    expires_at  timestamptz not null,
+    attempts    integer not null default 0,
+    created_at  timestamptz not null default now()
+);
+
+create index if not exists admin_login_codes_expires_idx on admin_login_codes (expires_at);
+
+-- Only the backend (direct database connection) reads or writes this table.
+alter table admin_login_codes enable row level security;
+
+-- Admin login sessions. The cookie holds an id that must be listed here, so logging out revokes it.
+create table if not exists admin_sessions (
+    id          text primary key,
+    expires_at  timestamptz not null,
+    created_at  timestamptz not null default now()
+);
+
+create index if not exists admin_sessions_expires_idx on admin_sessions (expires_at);
+
+-- Only the backend (direct database connection) reads or writes this table.
+alter table admin_sessions enable row level security;
+
+-- Admins the owner has invited. The owner's own login stays in the environment settings (ADMIN_EMAIL, ADMIN_PASSWORD).
+-- Passwords are stored only as salted hashes. Invite codes are stored only as keyed hashes.
+create table if not exists admin_users (
+    email              text primary key,
+    password_hash      text,
+    invite_hash        text,
+    invite_expires_at  timestamptz,
+    invited_at         timestamptz not null default now(),
+    password_set_at    timestamptz,
+    first_login_at     timestamptz,
+    last_login_at      timestamptz,
+    revoked_at         timestamptz,
+    deleted_at         timestamptz,
+    check (email = lower(email))
+);
+
+-- Only the backend (direct database connection) reads or writes this table.
+alter table admin_users enable row level security;
+
+-- Sessions and login codes remember which admin they belong to.
+alter table admin_sessions add column if not exists email text;
+alter table admin_login_codes add column if not exists email text;

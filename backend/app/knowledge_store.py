@@ -7,7 +7,7 @@ import time
 from . import db
 from .prompt import format_sections
 
-log = logging.getLogger("thatme.knowledge")
+log = logging.getLogger("twin.knowledge")
 
 CACHE_SECONDS = 60
 _cache: dict = {"text": None, "expires": 0.0}

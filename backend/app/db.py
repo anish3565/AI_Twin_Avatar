@@ -3,7 +3,7 @@ import os
 
 import psycopg
 
-log = logging.getLogger("thatme.db")
+log = logging.getLogger("twin.db")
 
 
 def _connect():
@@ -188,30 +188,30 @@ def restore_version(section_id: str, history_id: str) -> bool:
     return True
 
 
-def create_admin_login_code(challenge_id: str, code_hash: str, minutes: int) -> None:
+def create_admin_login_code(challenge_id: str, code_hash: str, minutes: int, email: str) -> None:
     with _connect() as conn:
         conn.execute("delete from admin_login_codes where expires_at < now()")
         conn.execute(
             """
-            insert into admin_login_codes (id, code_hash, expires_at)
-            values (%s, %s, now() + make_interval(mins => %s))
+            insert into admin_login_codes (id, code_hash, expires_at, email)
+            values (%s, %s, now() + make_interval(mins => %s), %s)
             """,
-            (challenge_id, code_hash, minutes),
+            (challenge_id, code_hash, minutes, email),
         )
 
 
-def count_admin_login_attempt(challenge_id: str) -> tuple[str, int] | None:
-    """Add one try to a live code. Returns (code_hash, tries so far), or None if it is missing or expired."""
+def count_admin_login_attempt(challenge_id: str) -> tuple[str, int, str] | None:
+    """Add one try to a live code. Returns (code_hash, tries so far, email), or None if it is missing or expired."""
     with _connect() as conn:
         row = conn.execute(
             """
             update admin_login_codes set attempts = attempts + 1
             where id = %s and expires_at > now()
-            returning code_hash, attempts
+            returning code_hash, attempts, email
             """,
             (challenge_id,),
         ).fetchone()
-    return (row[0], row[1]) if row else None
+    return (row[0], row[1], row[2]) if row else None
 
 
 def delete_admin_login_code(challenge_id: str) -> None:
@@ -219,26 +219,172 @@ def delete_admin_login_code(challenge_id: str) -> None:
         conn.execute("delete from admin_login_codes where id = %s", (challenge_id,))
 
 
-def create_admin_session(session_id: str, seconds: int) -> None:
+def create_admin_session(session_id: str, seconds: int, email: str) -> None:
     with _connect() as conn:
         conn.execute("delete from admin_sessions where expires_at < now()")
         conn.execute(
-            "insert into admin_sessions (id, expires_at) values (%s, now() + make_interval(secs => %s))",
-            (session_id, seconds),
+            "insert into admin_sessions (id, expires_at, email) values (%s, now() + make_interval(secs => %s), %s)",
+            (session_id, seconds, email),
         )
 
 
-def admin_session_exists(session_id: str) -> bool:
+def admin_session_email(session_id: str) -> str | None:
+    """The email a live session belongs to, or None if it is missing, expired or logged out."""
     with _connect() as conn:
         row = conn.execute(
-            "select 1 from admin_sessions where id = %s and expires_at > now()", (session_id,)
+            "select email from admin_sessions where id = %s and expires_at > now()", (session_id,)
         ).fetchone()
-    return row is not None
+    return row[0] if row else None
 
 
 def delete_admin_session(session_id: str) -> None:
     with _connect() as conn:
         conn.execute("delete from admin_sessions where id = %s", (session_id,))
+
+
+def delete_admin_sessions_for(email: str) -> None:
+    with _connect() as conn:
+        conn.execute("delete from admin_sessions where email = %s", (email,))
+
+
+def get_admin_user(email: str) -> dict | None:
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            select email, password_hash is not null, invited_at, password_set_at,
+                   first_login_at, last_login_at, revoked_at, deleted_at, invite_expires_at
+            from admin_users where email = %s
+            """,
+            (email,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "email": row[0], "has_password": row[1], "invited_at": row[2], "password_set_at": row[3],
+        "first_login_at": row[4], "last_login_at": row[5], "revoked_at": row[6], "deleted_at": row[7],
+        "invite_expires_at": row[8],
+    }
+
+
+def active_admin_password_hash(email: str) -> str | None:
+    """The stored password hash of an admin who may log in now, or None."""
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            select password_hash from admin_users
+            where email = %s and password_hash is not null and revoked_at is null and deleted_at is null
+            """,
+            (email,),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def admin_may_log_in(email: str) -> bool:
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            select 1 from admin_users
+            where email = %s and password_hash is not null and revoked_at is null and deleted_at is null
+            """,
+            (email,),
+        ).fetchone()
+    return row is not None
+
+
+def list_admin_users() -> list[dict]:
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            select email, password_hash is not null, invited_at, password_set_at,
+                   first_login_at, last_login_at, revoked_at
+            from admin_users where deleted_at is null
+            order by invited_at desc
+            """
+        ).fetchall()
+    return [
+        {
+            "email": r[0], "has_password": r[1], "invited_at": r[2].isoformat(),
+            "password_set_at": r[3].isoformat() if r[3] else None,
+            "first_login_at": r[4].isoformat() if r[4] else None,
+            "last_login_at": r[5].isoformat() if r[5] else None,
+            "revoked": r[6] is not None,
+        }
+        for r in rows
+    ]
+
+
+def invite_admin_user(email: str, invite_hash: str, minutes: int) -> bool:
+    """Add an admin, or invite a deleted one again. Returns False if the email is already listed and not deleted."""
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            insert into admin_users (email, invite_hash, invite_expires_at, invited_at)
+            values (%s, %s, now() + make_interval(mins => %s), now())
+            on conflict (email) do update set
+                password_hash = null, password_set_at = null,
+                invite_hash = excluded.invite_hash, invite_expires_at = excluded.invite_expires_at,
+                invited_at = now(), revoked_at = null, deleted_at = null
+            where admin_users.deleted_at is not null
+            returning email
+            """,
+            (email, invite_hash, minutes),
+        ).fetchone()
+    return row is not None
+
+
+def set_admin_password(email: str, invite_hash: str, password_hash: str) -> bool:
+    """Use an invite to set the password. Returns False unless the code matches, is unexpired and the admin is not revoked or deleted."""
+    with _connect() as conn:
+        row = conn.execute(
+            """
+            update admin_users set
+                password_hash = %s, password_set_at = now(), invite_hash = null, invite_expires_at = null
+            where email = %s and invite_hash = %s and invite_expires_at > now()
+              and revoked_at is null and deleted_at is null
+            returning email
+            """,
+            (password_hash, email, invite_hash),
+        ).fetchone()
+    return row is not None
+
+
+def record_admin_login(email: str) -> None:
+    with _connect() as conn:
+        conn.execute(
+            """
+            update admin_users set first_login_at = coalesce(first_login_at, now()), last_login_at = now()
+            where email = %s
+            """,
+            (email,),
+        )
+
+
+def set_admin_revoked(email: str, revoked: bool) -> bool:
+    with _connect() as conn:
+        with conn.transaction():
+            row = conn.execute(
+                """
+                update admin_users set revoked_at = case when %s then now() else null end
+                where email = %s and deleted_at is null returning email
+                """,
+                (revoked, email),
+            ).fetchone()
+            if row is not None and revoked:
+                conn.execute("delete from admin_sessions where email = %s", (email,))
+    return row is not None
+
+
+def soft_delete_admin_user(email: str) -> bool:
+    """Keeps the row, so the history of invites and sign-ins stays. The admin can no longer log in."""
+    with _connect() as conn:
+        with conn.transaction():
+            row = conn.execute(
+                "update admin_users set deleted_at = now() where email = %s and deleted_at is null returning email",
+                (email,),
+            ).fetchone()
+            if row is not None:
+                conn.execute("delete from admin_sessions where email = %s", (email,))
+    return row is not None
 
 
 def count_sessions() -> int:

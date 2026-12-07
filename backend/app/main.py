@@ -45,7 +45,7 @@ SECURITY_HEADERS = {
 session_limiter = RateLimiter(limit=10, window_seconds=300)
 chat_limiter = RateLimiter(limit=20, window_seconds=300)
 
-app = FastAPI(title="ThatMe API", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Twin API", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin for origin in os.environ.get("ALLOWED_ORIGINS", "").split(",") if origin],

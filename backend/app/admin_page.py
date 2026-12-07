@@ -6,7 +6,7 @@ PAGE_HTML = r"""<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>ThatMe admin</title>
+  <title>Twin admin</title>
   <style>
     :root {
       color-scheme: dark light;
@@ -149,13 +149,14 @@ PAGE_HTML = r"""<!doctype html>
   <header class="topbar">
     <div class="brand">
       <span class="logo">T</span>
-      <div><strong>ThatMe</strong><span class="muted">Admin</span></div>
+      <div><strong>Twin</strong><span class="muted">Admin</span></div>
     </div>
     <nav id="nav" class="tabs hidden" aria-label="Admin sections">
       <a href="#knowledge" data-view="knowledge">Knowledge</a>
       <a href="#visitors" data-view="visitors">Visitors</a>
       <a href="#questions" data-view="questions">Questions</a>
       <a href="#usage" data-view="usage">Usage</a>
+      <a href="#access" data-view="access" id="nav-access" class="hidden">Access</a>
     </nav>
     <button id="logout" class="ghost hidden" type="button" style="margin-left:auto">Log out</button>
   </header>
@@ -163,11 +164,31 @@ PAGE_HTML = r"""<!doctype html>
   <main>
     <section id="login-view" class="panel login hidden">
       <h2>Log in</h2>
-      <p class="muted lead">Two steps: your password, then a six-digit code emailed to you.</p>
+      <p class="muted lead">Two steps: your email and password, then a six-digit code emailed to you.</p>
       <form id="login-form" class="field">
-        <label for="password">Admin password</label>
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="username" required>
+        <label for="password">Password</label>
         <input id="password" type="password" autocomplete="current-password" required>
-        <div class="row"><button type="submit">Continue</button></div>
+        <div class="row">
+          <button type="submit">Continue</button>
+          <button type="button" class="secondary" id="show-setup">I have a setup code</button>
+        </div>
+      </form>
+      <form id="setup-form" class="field hidden">
+        <p class="muted">Use the setup code from the invite email to choose your password. The code works for 72 hours.</p>
+        <label for="setup-email">Email</label>
+        <input id="setup-email" type="email" autocomplete="username" required>
+        <label for="setup-code">Setup code</label>
+        <input id="setup-code" type="text" autocomplete="off" required>
+        <label for="setup-password">New password (at least 12 characters)</label>
+        <input id="setup-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
+        <label for="setup-confirm">Repeat new password</label>
+        <input id="setup-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
+        <div class="row">
+          <button type="submit">Save password</button>
+          <button type="button" class="secondary" id="setup-back">Back to log in</button>
+        </div>
       </form>
       <form id="code-form" class="field hidden">
         <p class="muted">We emailed a 6-digit code to the admin address. It expires in 10 minutes.</p>
@@ -261,6 +282,33 @@ PAGE_HTML = r"""<!doctype html>
         </section>
       </div>
 
+      <!-- Access: owner only. Invite admins, revoke, restore, delete -->
+      <div id="view-access" class="view hidden">
+        <div class="page-head">
+          <div><h1>Access</h1><p class="muted">Admins log in with their email and password, then a code emailed to them. Revoked admins cannot log in until restored.</p></div>
+        </div>
+        <section class="panel" style="margin-top:20px">
+          <h2>Invite an admin</h2>
+          <form id="invite-form" class="field" style="margin-top:12px">
+            <label for="invite-email">Email</label>
+            <input id="invite-email" type="email" required>
+            <div class="row"><button type="submit" id="invite-button">Send invite</button></div>
+          </form>
+          <p id="invite-status" class="status" role="status"></p>
+        </section>
+        <section class="panel" style="margin-top:20px">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Email</th><th>Status</th><th>Invite sent</th><th>Password set</th><th>First sign-in</th><th>Last sign-in</th><th></th></tr>
+              </thead>
+              <tbody id="access-body"></tbody>
+            </table>
+          </div>
+          <p id="access-status" class="status"></p>
+        </section>
+      </div>
+
       <!-- Questions: what was answered and what was not, per question -->
       <div id="view-questions" class="view hidden">
         <div class="page-head">
@@ -333,7 +381,7 @@ PAGE_HTML = r"""<!doctype html>
 PAGE_JS = r"""(function () {
   "use strict";
 
-  var VIEWS = ["knowledge", "visitors", "questions", "usage"];
+  var VIEWS = ["knowledge", "visitors", "questions", "usage", "access"];
   var VISIT_LIMIT = 25;
   var PROVIDER_COLORS = ["#6ea8fe", "#f5b53b", "#3ddc97", "#c084fc", "#ff8a8a"];
   var OUTCOMES = {
@@ -347,6 +395,8 @@ PAGE_JS = r"""(function () {
   var editingId = null;
   var historyOpen = false;
   var visitOffset = 0;
+  var isOwner = false;
+  var admins = [];
 
   function $(id) { return document.getElementById(id); }
 
@@ -423,6 +473,10 @@ PAGE_JS = r"""(function () {
 
   function showView() {
     var active = currentView();
+    if (active === "access" && !isOwner) {
+      window.location.hash = "knowledge";
+      return;
+    }
     VIEWS.forEach(function (name) {
       $("view-" + name).classList.toggle("hidden", name !== active);
     });
@@ -432,9 +486,11 @@ PAGE_JS = r"""(function () {
     if (active === "visitors") loadVisits();
     if (active === "questions") loadQuestions();
     if (active === "usage") loadUsage();
+    if (active === "access") loadAccess();
   }
 
   function showLogin() {
+    isOwner = false;
     $("editor-view").classList.add("hidden");
     $("logout").classList.add("hidden");
     $("nav").classList.add("hidden");
@@ -447,8 +503,17 @@ PAGE_JS = r"""(function () {
     $("editor-view").classList.remove("hidden");
     $("logout").classList.remove("hidden");
     $("nav").classList.remove("hidden");
+    $("nav-access").classList.toggle("hidden", !isOwner);
     showView();
     loadSections();
+  }
+
+  // Reads who is signed in (and whether they are the owner), then opens the editor.
+  function openEditor() {
+    return call("GET", "api/me").then(function (me) {
+      isOwner = !!me.owner;
+      showEditor();
+    });
   }
 
   // ----- knowledge -----
@@ -911,6 +976,7 @@ PAGE_JS = r"""(function () {
 
   function showCodeStep() {
     $("login-form").classList.add("hidden");
+    $("show-setup").classList.add("hidden");
     $("code-form").classList.remove("hidden");
     $("code").value = "";
     $("code").focus();
@@ -918,18 +984,52 @@ PAGE_JS = r"""(function () {
 
   function showPasswordStep() {
     $("code-form").classList.add("hidden");
+    $("setup-form").classList.add("hidden");
     $("login-form").classList.remove("hidden");
-    $("password").focus();
+    $("show-setup").classList.remove("hidden");
+    $("email").focus();
+  }
+
+  function showSetupStep() {
+    $("login-form").classList.add("hidden");
+    $("show-setup").classList.add("hidden");
+    $("setup-form").classList.remove("hidden");
+    $("setup-email").value = $("email").value.trim();
+    setStatus($("login-status"), "");
+    $("setup-email").focus();
   }
 
   function login(event) {
     event.preventDefault();
     var status = $("login-status");
     setStatus(status, "Checking...");
-    call("POST", "api/login", { password: $("password").value }).then(function () {
+    call("POST", "api/login", { email: $("email").value.trim(), password: $("password").value }).then(function () {
       $("password").value = "";
       setStatus(status, "Code sent to your email.", "ok");
       showCodeStep();
+    }).catch(function (err) {
+      setStatus(status, err.message, "error");
+    });
+  }
+
+  function setupPassword(event) {
+    event.preventDefault();
+    var status = $("login-status");
+    if ($("setup-password").value !== $("setup-confirm").value) {
+      setStatus(status, "The two passwords do not match.", "error");
+      return;
+    }
+    setStatus(status, "Saving...");
+    call("POST", "api/access/setup", {
+      email: $("setup-email").value.trim(),
+      code: $("setup-code").value.trim(),
+      password: $("setup-password").value
+    }).then(function () {
+      $("setup-code").value = "";
+      $("setup-password").value = "";
+      $("setup-confirm").value = "";
+      showPasswordStep();
+      setStatus(status, "Password saved. Log in with your email and password.", "ok");
     }).catch(function (err) {
       setStatus(status, err.message, "error");
     });
@@ -941,7 +1041,7 @@ PAGE_JS = r"""(function () {
     setStatus(status, "Checking...");
     call("POST", "api/login/code", { code: $("code").value.trim() }).then(function () {
       setStatus(status, "");
-      showEditor();
+      return openEditor();
     }).catch(function (err) {
       setStatus(status, err.message, "error");
       if (err.status === 401 && /expired|Log in/.test(err.message)) showPasswordStep();
@@ -956,11 +1056,109 @@ PAGE_JS = r"""(function () {
     });
   }
 
+  // ----- access (owner only) -----
+
+  function loadAccess() {
+    setStatus($("access-status"), "Loading...");
+    return call("GET", "api/access").then(function (data) {
+      admins = data.admins;
+      renderAccess();
+      setStatus($("access-status"), "");
+    }).catch(function (err) {
+      if (!expired(err)) setStatus($("access-status"), err.message, "error");
+    });
+  }
+
+  function accessState(a) {
+    if (a.revoked) return ["Revoked", "bad"];
+    if (!a.has_password) return ["Waiting for password", "warn"];
+    return ["Active", "ok"];
+  }
+
+  function dateOrDash(s) { return s ? fmtDate(s) : "-"; }
+
+  function changeAccess(path, email, doneText) {
+    setStatus($("access-status"), "Saving...");
+    call("POST", "api/access/" + path, { email: email }).then(function () {
+      setStatus($("access-status"), doneText, "ok");
+      return loadAccess();
+    }).catch(function (err) {
+      if (!expired(err)) setStatus($("access-status"), err.message, "error");
+    });
+  }
+
+  function accessActions(a) {
+    var holder = el("td");
+    var actions = el("div", "row");
+    if (a.revoked) {
+      var restore = el("button", "secondary", "Restore");
+      restore.addEventListener("click", function () { changeAccess("restore", a.email, "Access restored for " + a.email + "."); });
+      actions.appendChild(restore);
+    } else {
+      var revoke = el("button", "secondary", "Revoke");
+      revoke.addEventListener("click", function () { changeAccess("revoke", a.email, "Access revoked for " + a.email + "."); });
+      actions.appendChild(revoke);
+    }
+    var remove = el("button", "danger", "Delete");
+    remove.addEventListener("click", function () {
+      if (window.confirm("Delete " + a.email + "? They will no longer be able to log in. The record is kept.")) {
+        changeAccess("delete", a.email, "Deleted " + a.email + ".");
+      }
+    });
+    actions.appendChild(remove);
+    holder.appendChild(actions);
+    return holder;
+  }
+
+  function renderAccess() {
+    var body = $("access-body");
+    body.textContent = "";
+    if (!admins.length) {
+      var empty = el("tr");
+      empty.appendChild(el("td", "muted", "No other admins yet. Invite someone above."));
+      body.appendChild(empty);
+      return;
+    }
+    admins.forEach(function (a) {
+      var tr = el("tr");
+      tr.appendChild(cell(a.email));
+      var state = accessState(a);
+      var stateCell = el("td");
+      stateCell.appendChild(el("span", "pill " + state[1], state[0]));
+      tr.appendChild(stateCell);
+      tr.appendChild(cell(dateOrDash(a.invited_at)));
+      tr.appendChild(cell(dateOrDash(a.password_set_at)));
+      tr.appendChild(cell(dateOrDash(a.first_login_at)));
+      tr.appendChild(cell(dateOrDash(a.last_login_at)));
+      tr.appendChild(accessActions(a));
+      body.appendChild(tr);
+    });
+  }
+
+  function inviteAdmin(event) {
+    event.preventDefault();
+    var status = $("invite-status");
+    var email = $("invite-email").value.trim();
+    setStatus(status, "Sending invite...");
+    $("invite-button").disabled = true;
+    call("POST", "api/access", { email: email }).then(function () {
+      $("invite-email").value = "";
+      setStatus(status, "Invite sent to " + email + ".", "ok");
+      return loadAccess();
+    }).catch(function (err) {
+      if (!expired(err)) setStatus(status, err.message, "error");
+    }).then(function () { $("invite-button").disabled = false; });
+  }
+
   // ----- wiring -----
 
   $("login-form").addEventListener("submit", login);
   $("code-form").addEventListener("submit", confirmCode);
   $("code-back").addEventListener("click", function () { setStatus($("login-status"), ""); showPasswordStep(); });
+  $("show-setup").addEventListener("click", showSetupStep);
+  $("setup-form").addEventListener("submit", setupPassword);
+  $("setup-back").addEventListener("click", function () { setStatus($("login-status"), ""); showPasswordStep(); });
+  $("invite-form").addEventListener("submit", inviteAdmin);
   $("logout").addEventListener("click", logout);
   $("add").addEventListener("click", function () { openForm(null); });
   $("cancel").addEventListener("click", closeForm);
@@ -981,6 +1179,6 @@ PAGE_JS = r"""(function () {
     if (!$("editor-view").classList.contains("hidden")) showView();
   });
 
-  call("GET", "api/me").then(showEditor).catch(showLogin);
+  openEditor().catch(showLogin);
 })();
 """

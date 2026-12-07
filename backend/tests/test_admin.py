@@ -4,31 +4,42 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import admin, db, knowledge_store, llm, mailer
+from app import admin, db, knowledge_store, llm, mailer, passwords
 from app.llm import LLMResult
 from app.ratelimit import RateLimiter
 
 ADMIN_PATH = admin.ADMIN_PREFIX
 PASSWORD = "a-long-test-password"
+OWNER = "owner@example.com"
+ADMIN_URL = "https://admin.example.com/admin/"
 
 
 class FakeMail:
-    """Captures the code the server would email, so tests can type it in."""
+    """Captures what the server would email, so tests can read codes and invites."""
 
     def __init__(self):
         self.codes: list[str] = []
+        self.recipients: list[str] = []
+        self.emails: list[tuple[str, str, str]] = []
         self.fail = False
 
-    def send(self, code, minutes):
+    def send_code(self, code, minutes, to=None):
         if self.fail:
             raise RuntimeError("smtp down")
         self.codes.append(code)
+        self.recipients.append(to)
+
+    def send_email(self, to, subject, text):
+        if self.fail:
+            raise RuntimeError("smtp down")
+        self.emails.append((to, subject, text))
 
 
 @pytest.fixture
 def mail(monkeypatch):
     fake = FakeMail()
-    monkeypatch.setattr(mailer, "send_admin_code", fake.send)
+    monkeypatch.setattr(mailer, "send_admin_code", fake.send_code)
+    monkeypatch.setattr(mailer, "send_email", fake.send_email)
     return fake
 
 
@@ -37,15 +48,15 @@ def stored_codes(monkeypatch):
     """In-memory stand-in for the admin_login_codes table."""
     rows: dict[str, dict] = {}
 
-    def create(challenge_id, code_hash, minutes):
-        rows[challenge_id] = {"hash": code_hash, "tries": 0, "expires": time.time() + minutes * 60}
+    def create(challenge_id, code_hash, minutes, email):
+        rows[challenge_id] = {"hash": code_hash, "tries": 0, "expires": time.time() + minutes * 60, "email": email}
 
     def attempt(challenge_id):
         row = rows.get(challenge_id)
         if row is None or row["expires"] < time.time():
             return None
         row["tries"] += 1
-        return row["hash"], row["tries"]
+        return row["hash"], row["tries"], row["email"]
 
     def delete(challenge_id):
         rows.pop(challenge_id, None)
@@ -58,51 +69,141 @@ def stored_codes(monkeypatch):
 
 @pytest.fixture
 def stored_sessions(monkeypatch):
-    """In-memory stand-in for the admin_sessions table: session id -> expiry time."""
-    rows: dict[str, float] = {}
+    """In-memory stand-in for the admin_sessions table: session id -> expiry and email."""
+    rows: dict[str, dict] = {}
 
-    def create(session_id, seconds):
-        rows[session_id] = time.time() + seconds
+    def create(session_id, seconds, email):
+        rows[session_id] = {"expires": time.time() + seconds, "email": email}
 
-    def exists(session_id):
-        return rows.get(session_id, 0) > time.time()
+    def email_of(session_id):
+        row = rows.get(session_id)
+        if row is None or row["expires"] <= time.time():
+            return None
+        return row["email"]
 
     def delete(session_id):
         rows.pop(session_id, None)
 
     monkeypatch.setattr(db, "create_admin_session", create)
-    monkeypatch.setattr(db, "admin_session_exists", exists)
+    monkeypatch.setattr(db, "admin_session_email", email_of)
     monkeypatch.setattr(db, "delete_admin_session", delete)
     return rows
 
 
+def _drop_sessions(stored_sessions, email):
+    for session_id in [s for s, row in stored_sessions.items() if row["email"] == email]:
+        del stored_sessions[session_id]
+
+
 @pytest.fixture
-def client(monkeypatch, mail, stored_codes, stored_sessions):
+def admin_users(monkeypatch, stored_sessions):
+    """In-memory stand-in for admin_users. Mirrors the database rules: revoked or deleted admins cannot log in,
+    and revoking or deleting drops their sessions."""
+    rows: dict[str, dict] = {}
+
+    def invite(email, invite_hash, minutes):
+        row = rows.get(email)
+        if row is not None and not row["deleted"]:
+            return False
+        rows[email] = {
+            "hash": None, "invite": invite_hash, "invite_expires": time.time() + minutes * 60,
+            "invited_at": time.time(), "password_set": None, "first": (row or {}).get("first"),
+            "last": (row or {}).get("last"), "revoked": False, "deleted": False,
+        }
+        return True
+
+    def set_password(email, invite_hash, password_hash):
+        row = rows.get(email)
+        if (not row or row["invite"] != invite_hash or row["invite_expires"] <= time.time()
+                or row["revoked"] or row["deleted"]):
+            return False
+        row.update(hash=password_hash, password_set=time.time(), invite=None, invite_expires=None)
+        return True
+
+    def active_hash(email):
+        row = rows.get(email)
+        if not row or row["hash"] is None or row["revoked"] or row["deleted"]:
+            return None
+        return row["hash"]
+
+    def may_log_in(email):
+        return active_hash(email) is not None
+
+    def record_login(email):
+        row = rows.get(email)
+        if row:
+            row["first"] = row["first"] or time.time()
+            row["last"] = time.time()
+
+    def revoke(email, revoked):
+        row = rows.get(email)
+        if not row or row["deleted"]:
+            return False
+        row["revoked"] = revoked
+        if revoked:
+            _drop_sessions(stored_sessions, email)
+        return True
+
+    def soft_delete(email):
+        row = rows.get(email)
+        if not row or row["deleted"]:
+            return False
+        row["deleted"] = True
+        _drop_sessions(stored_sessions, email)
+        return True
+
+    def list_users():
+        return [
+            {"email": e, "has_password": r["hash"] is not None, "invited_at": str(r["invited_at"]),
+             "password_set_at": r["password_set"], "first_login_at": r["first"], "last_login_at": r["last"],
+             "revoked": r["revoked"]}
+            for e, r in rows.items() if not r["deleted"]
+        ]
+
+    monkeypatch.setattr(db, "invite_admin_user", invite)
+    monkeypatch.setattr(db, "set_admin_password", set_password)
+    monkeypatch.setattr(db, "active_admin_password_hash", active_hash)
+    monkeypatch.setattr(db, "admin_may_log_in", may_log_in)
+    monkeypatch.setattr(db, "record_admin_login", record_login)
+    monkeypatch.setattr(db, "set_admin_revoked", revoke)
+    monkeypatch.setattr(db, "soft_delete_admin_user", soft_delete)
+    monkeypatch.setattr(db, "list_admin_users", list_users)
+    return rows
+
+
+@pytest.fixture
+def client(monkeypatch, mail, stored_codes, stored_sessions, admin_users):
     monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
     monkeypatch.setenv("ADMIN_SECRET", "x" * 40)
-    monkeypatch.setenv("ADMIN_EMAIL", "owner@example.com")
+    monkeypatch.setenv("ADMIN_EMAIL", OWNER)
+    monkeypatch.setenv("ADMIN_URL", ADMIN_URL)
     monkeypatch.setenv("SMTP_HOST", "smtp.example.com")
-    monkeypatch.setenv("SMTP_USER", "owner@example.com")
+    monkeypatch.setenv("SMTP_USER", OWNER)
     monkeypatch.setenv("SMTP_PASSWORD", "smtp-test-value")
     monkeypatch.setattr(admin, "login_limiter", RateLimiter(limit=1000, window_seconds=900))
     monkeypatch.setattr(admin, "code_limiter", RateLimiter(limit=1000, window_seconds=900))
     monkeypatch.setattr(admin, "test_limiter", RateLimiter(limit=1000, window_seconds=600))
+    monkeypatch.setattr(admin, "setup_limiter", RateLimiter(limit=1000, window_seconds=900))
     knowledge_store.clear_cache()
     app = FastAPI()
     app.include_router(admin.router, prefix=f"/{ADMIN_PATH}")
     return TestClient(app)
 
 
-def start_login(client):
+def password_step(client, email=OWNER, password=PASSWORD):
+    return client.post(f"/{ADMIN_PATH}/api/login", json={"email": email, "password": password})
+
+
+def start_login(client, email=OWNER, password=PASSWORD):
     """Password step. Returns the challenge cookie value."""
-    res = client.post(f"/{ADMIN_PATH}/api/login", json={"password": PASSWORD})
+    res = password_step(client, email, password)
     assert res.status_code == 200 and res.json() == {"step": "code"}
     return res.cookies.get(admin.CHALLENGE_COOKIE)
 
 
-def full_login(client, mail) -> str:
+def full_login(client, mail, email=OWNER, password=PASSWORD) -> str:
     """Both steps. Returns the session cookie value."""
-    challenge = start_login(client)
+    challenge = start_login(client, email, password)
     res = client.post(
         f"/{ADMIN_PATH}/api/login/code",
         json={"code": mail.codes[-1]},
@@ -114,6 +215,21 @@ def full_login(client, mail) -> str:
 
 def with_session(token: str) -> dict:
     return {"Cookie": f"{admin.COOKIE_NAME}={token}"}
+
+
+def invite(client, token, email):
+    return client.post(f"/{ADMIN_PATH}/api/access", json={"email": email}, headers=with_session(token))
+
+
+def setup_code_from(mail) -> str:
+    text = mail.emails[-1][2]
+    line = [l for l in text.splitlines() if "setup code:" in l][0]
+    return line.rsplit(": ", 1)[1]
+
+
+def setup_password(client, email, code, password=PASSWORD):
+    return client.post(f"/{ADMIN_PATH}/api/access/setup",
+                       json={"email": email, "code": code, "password": password})
 
 
 def test_admin_is_off_without_configuration(monkeypatch):
@@ -133,15 +249,22 @@ def test_admin_is_at_admin_path(client):
 
 
 def test_wrong_password_sends_no_code(client, mail):
-    res = client.post(f"/{ADMIN_PATH}/api/login", json={"password": "nope"})
+    res = password_step(client, password="nope")
+    assert res.status_code == 401
+    assert mail.codes == []
+
+
+def test_unknown_email_sends_no_code(client, mail):
+    res = password_step(client, email="stranger@example.com", password=PASSWORD)
     assert res.status_code == 401
     assert mail.codes == []
 
 
 def test_right_password_emails_a_code_but_does_not_log_in(client, mail):
-    res = client.post(f"/{ADMIN_PATH}/api/login", json={"password": PASSWORD})
+    res = password_step(client)
     assert res.json() == {"step": "code"}
     assert len(mail.codes) == 1 and len(mail.codes[0]) == 6
+    assert mail.recipients == [OWNER]
     assert admin.COOKIE_NAME not in res.cookies
     assert client.get(f"/{ADMIN_PATH}/api/sections").status_code == 401
 
@@ -157,7 +280,9 @@ def test_password_alone_is_not_enough(client, mail):
 def test_correct_code_starts_a_session(client, mail):
     token = full_login(client, mail)
     assert token
-    assert client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(token)).status_code == 200
+    res = client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(token))
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "email": OWNER, "owner": True}
 
 
 def test_session_cookie_is_strict_and_httponly(client, mail):
@@ -206,7 +331,7 @@ def test_code_must_be_six_digits(client, mail):
 
 def test_email_failure_is_reported_and_no_challenge_is_left(client, mail, stored_codes):
     mail.fail = True
-    res = client.post(f"/{ADMIN_PATH}/api/login", json={"password": PASSWORD})
+    res = password_step(client)
     assert res.status_code == 503
     assert stored_codes == {}
 
@@ -216,7 +341,7 @@ def test_expired_or_forged_session_is_refused(client, stored_sessions):
     assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(never_issued)).status_code == 401
     forged = "never-issued." + "0" * 64
     assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(forged)).status_code == 401
-    stored_sessions["expired-session"] = time.time() - 1
+    stored_sessions["expired-session"] = {"expires": time.time() - 1, "email": OWNER}
     expired = admin._session_token("expired-session")
     assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(expired)).status_code == 401
 
@@ -287,3 +412,154 @@ def test_page_is_not_indexed_and_has_its_own_policy(client):
     res = client.get(f"/{ADMIN_PATH}/")
     assert res.headers["x-robots-tag"].startswith("noindex")
     assert "script-src 'self'" in res.headers["content-security-policy"]
+
+
+# ----- admin access: invites, setup, revoke, delete -----
+
+
+def test_only_the_owner_can_see_or_change_access(client, mail, admin_users):
+    owner_token = full_login(client, mail)
+    assert invite(client, owner_token, "other@example.com").status_code == 200
+    # Set up the invited admin, then check what they may do.
+    assert setup_password(client, "other@example.com", setup_code_from(mail)).status_code == 200
+    friend_token = full_login(client, mail, email="other@example.com")
+    assert client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(friend_token)).json()["owner"] is False
+    assert client.get(f"/{ADMIN_PATH}/api/access", headers=with_session(friend_token)).status_code == 403
+    assert invite(client, friend_token, "third@example.com").status_code == 403
+    assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(friend_token)).status_code == 200
+
+
+def test_invited_admin_gets_the_link_and_a_setup_code(client, mail):
+    token = full_login(client, mail)
+    res = invite(client, token, "Friend@Example.com ")
+    assert res.status_code == 200 and res.json()["email"] == "friend@example.com"
+    to, subject, text = mail.emails[-1]
+    assert to == "friend@example.com"
+    assert ADMIN_URL in text
+    assert "setup code" in text.lower()
+
+
+def test_invited_admin_cannot_log_in_before_setting_a_password(client, mail):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    res = password_step(client, email="friend@example.com", password=PASSWORD)
+    assert res.status_code == 401
+    # Only the owner's own login code was sent; no code goes to the invited address.
+    assert len(mail.codes) == 1
+
+
+def test_setup_code_sets_the_password_and_login_records_sign_ins(client, mail, admin_users):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    code = setup_code_from(mail)
+    assert setup_password(client, "friend@example.com", code).status_code == 200
+    # The setup code is single use.
+    assert setup_password(client, "friend@example.com", code).status_code == 400
+
+    friend_token = full_login(client, mail, email="friend@example.com")
+    assert mail.recipients[-1] == "friend@example.com"
+    row = admin_users["friend@example.com"]
+    assert row["password_set"] is not None
+    assert row["first"] is not None and row["last"] is not None
+    assert row["hash"].startswith("scrypt$")
+    assert PASSWORD not in row["hash"]
+    assert client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(friend_token)).status_code == 200
+
+
+def test_setup_refuses_wrong_or_expired_codes_and_short_passwords(client, mail, admin_users):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    code = setup_code_from(mail)
+    assert setup_password(client, "friend@example.com", "wrong-code").status_code == 400
+    assert setup_password(client, "friend@example.com", code, password="short").status_code == 400
+    admin_users["friend@example.com"]["invite_expires"] = time.time() - 1
+    assert setup_password(client, "friend@example.com", code).status_code == 400
+
+
+def test_stored_password_hash_verifies_only_the_right_password():
+    stored = passwords.hash_password(PASSWORD)
+    assert passwords.verify_password(PASSWORD, stored) is True
+    assert passwords.verify_password("another-long-password", stored) is False
+    assert passwords.verify_password(PASSWORD, None) is False
+
+
+def test_revoke_blocks_login_and_drops_sessions(client, mail, admin_users, stored_sessions):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    setup_password(client, "friend@example.com", setup_code_from(mail))
+    friend_token = full_login(client, mail, email="friend@example.com")
+
+    res = client.post(f"/{ADMIN_PATH}/api/access/revoke", json={"email": "friend@example.com"},
+                      headers=with_session(token))
+    assert res.status_code == 200
+    assert client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(friend_token)).status_code == 401
+    assert password_step(client, email="friend@example.com").status_code == 401
+
+
+def test_restore_allows_login_again(client, mail, admin_users):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    setup_password(client, "friend@example.com", setup_code_from(mail))
+    client.post(f"/{ADMIN_PATH}/api/access/revoke", json={"email": "friend@example.com"}, headers=with_session(token))
+    assert client.post(f"/{ADMIN_PATH}/api/access/restore", json={"email": "friend@example.com"},
+                       headers=with_session(token)).status_code == 200
+    assert password_step(client, email="friend@example.com").status_code == 200
+
+
+def test_delete_is_soft_and_hides_the_admin(client, mail, admin_users):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    setup_password(client, "friend@example.com", setup_code_from(mail))
+    res = client.post(f"/{ADMIN_PATH}/api/access/delete", json={"email": "friend@example.com"},
+                      headers=with_session(token))
+    assert res.status_code == 200
+    assert admin_users["friend@example.com"]["deleted"] is True  # the row is kept
+    listed = client.get(f"/{ADMIN_PATH}/api/access", headers=with_session(token)).json()["admins"]
+    assert all(a["email"] != "friend@example.com" for a in listed)
+    assert password_step(client, email="friend@example.com").status_code == 401
+
+
+def test_a_deleted_admin_can_be_invited_again(client, mail, admin_users):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    client.post(f"/{ADMIN_PATH}/api/access/delete", json={"email": "friend@example.com"}, headers=with_session(token))
+    assert invite(client, token, "friend@example.com").status_code == 200
+    assert admin_users["friend@example.com"]["deleted"] is False
+
+
+def test_owner_email_and_duplicates_are_refused(client, mail):
+    token = full_login(client, mail)
+    assert invite(client, token, OWNER).status_code == 400
+    assert invite(client, token, "friend@example.com").status_code == 200
+    assert invite(client, token, "friend@example.com").status_code == 409
+
+
+def test_invalid_email_is_refused(client, mail):
+    token = full_login(client, mail)
+    assert invite(client, token, "not-an-email").status_code == 400
+
+
+def test_invite_needs_admin_url(client, mail, monkeypatch):
+    monkeypatch.delenv("ADMIN_URL", raising=False)
+    token = full_login(client, mail)
+    assert invite(client, token, "friend@example.com").status_code == 503
+
+
+def test_failed_invite_email_leaves_no_working_invite(client, mail, admin_users):
+    token = full_login(client, mail)
+    mail.fail = True
+    assert invite(client, token, "friend@example.com").status_code == 503
+    mail.fail = False
+    assert admin_users["friend@example.com"]["deleted"] is True
+    assert setup_password(client, "friend@example.com", "anything").status_code == 400
+
+
+def test_revoked_between_the_two_login_steps_is_refused(client, mail, admin_users):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    setup_password(client, "friend@example.com", setup_code_from(mail))
+    challenge = start_login(client, email="friend@example.com")
+    admin_users["friend@example.com"]["revoked"] = True
+    res = client.post(f"/{ADMIN_PATH}/api/login/code", json={"code": mail.codes[-1]},
+                      headers={"Cookie": f"{admin.CHALLENGE_COOKIE}={challenge}"})
+    assert res.status_code == 401
