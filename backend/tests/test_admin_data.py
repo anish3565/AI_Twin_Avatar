@@ -13,7 +13,7 @@ def client(monkeypatch):
     """Admin routes with the login check replaced: the cookie "good" counts as a logged-in admin."""
     monkeypatch.setenv("ADMIN_PASSWORD", "a-long-test-password")
     monkeypatch.setenv("ADMIN_SECRET", "x" * 40)
-    monkeypatch.setattr(admin, "_session_is_valid", lambda token: token == "good")
+    monkeypatch.setattr(admin, "_session_email", lambda token: "owner@example.com" if token == "good" else None)
     app = FastAPI()
     app.include_router(admin.router, prefix=f"/{ADMIN_PATH}")
     return TestClient(app)

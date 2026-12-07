@@ -1,7 +1,8 @@
-"""Admin page for the bot's knowledge sections.
+"""Admin page for the bot's knowledge sections, visitors and admin access.
 
-The page lives at /admin. The password and the emailed code protect it, not the path.
-Login is one shared password (ADMIN_PASSWORD), an emailed six-digit code, and a signed, HttpOnly cookie that expires after a few hours.
+The page lives at /admin. Each admin signs in with email and password, then with a six-digit code emailed to them.
+The owner (ADMIN_EMAIL, ADMIN_PASSWORD) can invite other admins, revoke them and delete them.
+Invited admins set their own password through the emailed setup code.
 If any of ADMIN_PASSWORD, ADMIN_SECRET or the email settings are missing, none of these routes exist.
 """
 
@@ -16,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import db, knowledge_store, llm, mailer
+from . import db, knowledge_store, llm, mailer, passwords
 from .admin_page import PAGE_HTML, PAGE_JS
 from .guard import BLOCKED_REPLY, clean_question, looks_like_injection, reply_is_safe, strip_trailing_unknown
 from .prompt import UNKNOWN_TOKEN, build_messages
@@ -27,6 +28,8 @@ SESSION_SECONDS = 8 * 60 * 60
 CHALLENGE_COOKIE = "tw_admin_challenge"
 CODE_MINUTES = 10
 MAX_CODE_TRIES = 5
+INVITE_HOURS = 72
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PAGE_HEADERS = {
     "X-Robots-Tag": "noindex, nofollow, noarchive",
     "Cache-Control": "no-store",
@@ -39,6 +42,7 @@ PAGE_HEADERS = {
 login_limiter = RateLimiter(limit=5, window_seconds=900)
 code_limiter = RateLimiter(limit=20, window_seconds=900)
 test_limiter = RateLimiter(limit=30, window_seconds=600)
+setup_limiter = RateLimiter(limit=10, window_seconds=900)
 
 router = APIRouter()
 
@@ -58,6 +62,10 @@ def admin_enabled() -> bool:
     return mailer.mail_configured()
 
 
+def _owner_email() -> str:
+    return _env("ADMIN_EMAIL").lower()
+
+
 def _sign(value: str) -> str:
     key = _env("ADMIN_SECRET").encode()
     return hmac.new(key, value.encode(), hashlib.sha256).hexdigest()
@@ -67,19 +75,30 @@ def _session_token(session_id: str) -> str:
     return f"{session_id}.{_sign(session_id)}"
 
 
-def _session_is_valid(token: str | None) -> bool:
+def _session_email(token: str | None) -> str | None:
     # The signature proves the cookie came from us; the database row proves the session was not logged out.
     if not token or "." not in token:
-        return False
+        return None
     session_id, signature = token.split(".", 1)
     if not hmac.compare_digest(signature, _sign(session_id)):
-        return False
-    return db.admin_session_exists(session_id)
+        return None
+    return db.admin_session_email(session_id)
+
+
+def _current_email(request: Request) -> str:
+    email = _session_email(request.cookies.get(COOKIE_NAME))
+    if not email:
+        raise HTTPException(status_code=401, detail="Log in first.")
+    return email
 
 
 def require_admin(request: Request) -> None:
-    if not _session_is_valid(request.cookies.get(COOKIE_NAME)):
-        raise HTTPException(status_code=401, detail="Log in first.")
+    _current_email(request)
+
+
+def require_owner(request: Request) -> None:
+    if _current_email(request) != _owner_email():
+        raise HTTPException(status_code=403, detail="Only the owner can manage admin access.")
 
 
 def require_json(request: Request) -> None:
@@ -95,9 +114,31 @@ def _client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _normalize_email(raw: str) -> str:
+    email = raw.strip().lower()
+    if len(email) > 254 or not EMAIL_PATTERN.match(email):
+        raise HTTPException(status_code=400, detail="Enter a valid email address.")
+    return email
+
+
 class LoginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class EmailIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=254)
+
+
+class SetupIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=4, max_length=64)
     password: str = Field(min_length=1, max_length=200)
 
 
@@ -117,6 +158,22 @@ class CodeIn(BaseModel):
 
 def _code_hash(challenge_id: str, code: str) -> str:
     return hmac.new(_env("ADMIN_SECRET").encode(), f"{challenge_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+def _invite_hash(email: str, code: str) -> str:
+    return hmac.new(_env("ADMIN_SECRET").encode(), f"invite:{email}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+def _invite_text(code: str) -> str:
+    return (
+        "You can view the admin dashboard.\n\n"
+        f"Open {_env('ADMIN_URL')} and choose 'I have a setup code'.\n"
+        f"Use this email address and this setup code: {code}\n"
+        f"The setup code expires in {INVITE_HOURS} hours.\n\n"
+        "After you set your password, sign in with your email and password. "
+        "A login code will be sent to this email each time you sign in.\n\n"
+        "If you did not expect this email, ignore it."
+    )
 
 
 class TestIn(BaseModel):
@@ -143,17 +200,21 @@ async def script() -> Response:
 
 @router.post("/api/login", dependencies=[Depends(require_json)])
 async def login(body: LoginIn, request: Request) -> JSONResponse:
-    """Step 1: the password. On success a six-digit code is emailed and the browser gets a short-lived challenge."""
+    """Step 1: email and password. On success a six-digit code is emailed and the browser gets a short-lived challenge."""
     if not login_limiter.allow(_client_key(request)):
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
-    expected = _env("ADMIN_PASSWORD").encode()
-    if not hmac.compare_digest(body.password.encode(), expected):
-        raise HTTPException(status_code=401, detail="Wrong password.")
+    email = _normalize_email(body.email)
+    if email == _owner_email():
+        password_ok = hmac.compare_digest(body.password.encode(), _env("ADMIN_PASSWORD").encode())
+    else:
+        password_ok = passwords.verify_password(body.password, db.active_admin_password_hash(email))
+    if not password_ok:
+        raise HTTPException(status_code=401, detail="Wrong email or password.")
     challenge_id = secrets.token_urlsafe(24)
     code = f"{secrets.randbelow(1_000_000):06d}"
-    db.create_admin_login_code(challenge_id, _code_hash(challenge_id, code), CODE_MINUTES)
+    db.create_admin_login_code(challenge_id, _code_hash(challenge_id, code), CODE_MINUTES, email)
     try:
-        mailer.send_admin_code(code, CODE_MINUTES)
+        mailer.send_admin_code(code, CODE_MINUTES, to=email)
     except Exception:
         db.delete_admin_login_code(challenge_id)
         raise HTTPException(status_code=503, detail="Could not send the login code. Try again later.")
@@ -181,7 +242,7 @@ async def login_code(body: CodeIn, request: Request) -> JSONResponse:
     row = db.count_admin_login_attempt(challenge_id)
     if row is None:
         raise HTTPException(status_code=401, detail="That code has expired. Log in again.")
-    stored_hash, tries = row
+    stored_hash, tries, email = row
     if tries > MAX_CODE_TRIES:
         db.delete_admin_login_code(challenge_id)
         raise HTTPException(status_code=429, detail="Too many wrong codes. Log in again.")
@@ -192,10 +253,14 @@ async def login_code(body: CodeIn, request: Request) -> JSONResponse:
             raise HTTPException(status_code=429, detail="Too many wrong codes. Log in again.")
         raise HTTPException(status_code=401, detail=f"Wrong code. {left} {'try' if left == 1 else 'tries'} left.")
     db.delete_admin_login_code(challenge_id)
+    # Access can be revoked between the two steps.
+    if email != _owner_email() and not db.admin_may_log_in(email):
+        raise HTTPException(status_code=401, detail="This login is no longer allowed.")
     response = JSONResponse({"ok": True}, headers=PAGE_HEADERS)
     response.delete_cookie(CHALLENGE_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     session_id = secrets.token_urlsafe(32)
-    db.create_admin_session(session_id, SESSION_SECONDS)
+    db.create_admin_session(session_id, SESSION_SECONDS, email)
+    db.record_admin_login(email)
     response.set_cookie(
         COOKIE_NAME,
         _session_token(session_id),
@@ -220,6 +285,70 @@ async def logout(request: Request) -> JSONResponse:
 
 @router.get("/api/me", dependencies=[Depends(require_admin)])
 async def me(request: Request) -> dict:
+    email = _current_email(request)
+    return {"ok": True, "email": email, "owner": email == _owner_email()}
+
+
+@router.get("/api/access", dependencies=[Depends(require_owner)])
+async def access_list() -> dict:
+    return {"admins": db.list_admin_users()}
+
+
+@router.post("/api/access", dependencies=[Depends(require_owner), Depends(require_json)])
+async def access_invite(body: EmailIn) -> dict:
+    """Add an admin and email them a setup code. Their password is set when they use that code."""
+    email = _normalize_email(body.email)
+    if email == _owner_email():
+        raise HTTPException(status_code=400, detail="That is the owner email.")
+    if not _env("ADMIN_URL"):
+        raise HTTPException(status_code=503, detail="Set ADMIN_URL in the environment settings first.")
+    code = secrets.token_hex(6)
+    if not db.invite_admin_user(email, _invite_hash(email, code), INVITE_HOURS * 60):
+        raise HTTPException(status_code=409, detail="This email is already an admin.")
+    try:
+        mailer.send_email(email, "You can view the admin dashboard", _invite_text(code))
+    except Exception:
+        db.soft_delete_admin_user(email)
+        raise HTTPException(status_code=503, detail="Could not send the invite email. Try again later.")
+    return {"ok": True, "email": email}
+
+
+@router.post("/api/access/revoke", dependencies=[Depends(require_owner), Depends(require_json)])
+async def access_revoke(body: EmailIn) -> dict:
+    email = _normalize_email(body.email)
+    if not db.set_admin_revoked(email, True):
+        raise HTTPException(status_code=404, detail="Admin not found.")
+    return {"ok": True}
+
+
+@router.post("/api/access/restore", dependencies=[Depends(require_owner), Depends(require_json)])
+async def access_restore(body: EmailIn) -> dict:
+    email = _normalize_email(body.email)
+    if not db.set_admin_revoked(email, False):
+        raise HTTPException(status_code=404, detail="Admin not found.")
+    return {"ok": True}
+
+
+@router.post("/api/access/delete", dependencies=[Depends(require_owner), Depends(require_json)])
+async def access_delete(body: EmailIn) -> dict:
+    """Soft delete: the row and its history stay, but the admin can no longer log in."""
+    email = _normalize_email(body.email)
+    if not db.soft_delete_admin_user(email):
+        raise HTTPException(status_code=404, detail="Admin not found.")
+    return {"ok": True}
+
+
+@router.post("/api/access/setup", dependencies=[Depends(require_json)])
+async def access_setup(body: SetupIn, request: Request) -> dict:
+    """An invited admin sets their password with the emailed setup code."""
+    if not setup_limiter.allow(_client_key(request)):
+        raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
+    email = _normalize_email(body.email)
+    if len(body.password) < passwords.MIN_LENGTH:
+        raise HTTPException(status_code=400, detail=f"Use at least {passwords.MIN_LENGTH} characters.")
+    code = body.code.strip().lower()
+    if not db.set_admin_password(email, _invite_hash(email, code), passwords.hash_password(body.password)):
+        raise HTTPException(status_code=400, detail="That setup code is wrong or has expired. Ask the owner for a new invite.")
     return {"ok": True}
 
 
