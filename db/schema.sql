@@ -125,8 +125,6 @@ alter table admin_sessions enable row level security;
 create table if not exists admin_users (
     email              text primary key,
     password_hash      text,
-    invite_hash        text,
-    invite_expires_at  timestamptz,
     invited_at         timestamptz not null default now(),
     password_set_at    timestamptz,
     first_login_at     timestamptz,

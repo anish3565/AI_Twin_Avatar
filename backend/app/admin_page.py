@@ -60,7 +60,7 @@ PAGE_HTML = r"""<!doctype html>
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .field { display: flex; flex-direction: column; gap: 8px; }
     label { font-size: .9rem; color: var(--muted); }
-    input[type=text], input[type=password], input[type=search], input[name=question], input[type=number], textarea, select {
+    input[type=text], input[type=email], input[type=password], input[type=search], input[name=question], input[type=number], textarea, select {
       width: 100%; padding: 11px 12px; font: inherit; color: var(--ink); background: var(--panel2);
       border: 1px solid var(--line); border-radius: 10px; outline: none;
     }
@@ -172,23 +172,15 @@ PAGE_HTML = r"""<!doctype html>
         <input id="password" type="password" autocomplete="current-password" required>
         <div class="row">
           <button type="submit">Continue</button>
-          <button type="button" class="secondary" id="show-setup">I have a setup code</button>
         </div>
       </form>
-      <form id="setup-form" class="field hidden">
-        <p class="muted">Use the setup code from the invite email to choose your password. The code works for 72 hours.</p>
-        <label for="setup-email">Email</label>
-        <input id="setup-email" type="email" autocomplete="username" required>
-        <label for="setup-code">Setup code</label>
-        <input id="setup-code" type="text" autocomplete="off" required>
-        <label for="setup-password">New password (at least 12 characters)</label>
-        <input id="setup-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
-        <label for="setup-confirm">Repeat new password</label>
-        <input id="setup-confirm" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
-        <div class="row">
-          <button type="submit">Save password</button>
-          <button type="button" class="secondary" id="setup-back">Back to log in</button>
-        </div>
+      <form id="password-form" class="field hidden">
+        <p class="muted">Choose your own password. You will use it from now on, with the code emailed to you at each sign-in. At least 12 characters.</p>
+        <label for="new-password">New password</label>
+        <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
+        <label for="repeat-password">Repeat new password</label>
+        <input id="repeat-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
+        <div class="row"><button type="submit">Save password</button></div>
       </form>
       <form id="code-form" class="field hidden">
         <p class="muted">We emailed a 6-digit code to the admin address. It expires in 10 minutes.</p>
@@ -285,7 +277,7 @@ PAGE_HTML = r"""<!doctype html>
       <!-- Access: owner only. Invite admins, revoke, restore, delete -->
       <div id="view-access" class="view hidden">
         <div class="page-head">
-          <div><h1>Access</h1><p class="muted">Admins log in with their email and password, then a code emailed to them. Revoked admins cannot log in until restored.</p></div>
+          <div><h1>Access</h1><p class="muted">Invited admins get a temporary password by email and choose their own at first sign-in. Revoked admins cannot log in until restored.</p></div>
         </div>
         <section class="panel" style="margin-top:20px">
           <h2>Invite an admin</h2>
@@ -512,6 +504,10 @@ PAGE_JS = r"""(function () {
   function openEditor() {
     return call("GET", "api/me").then(function (me) {
       isOwner = !!me.owner;
+      if (me.must_change_password) {
+        showChangePassword();
+        return;
+      }
       showEditor();
     });
   }
@@ -976,7 +972,6 @@ PAGE_JS = r"""(function () {
 
   function showCodeStep() {
     $("login-form").classList.add("hidden");
-    $("show-setup").classList.add("hidden");
     $("code-form").classList.remove("hidden");
     $("code").value = "";
     $("code").focus();
@@ -984,19 +979,9 @@ PAGE_JS = r"""(function () {
 
   function showPasswordStep() {
     $("code-form").classList.add("hidden");
-    $("setup-form").classList.add("hidden");
+    $("password-form").classList.add("hidden");
     $("login-form").classList.remove("hidden");
-    $("show-setup").classList.remove("hidden");
     $("email").focus();
-  }
-
-  function showSetupStep() {
-    $("login-form").classList.add("hidden");
-    $("show-setup").classList.add("hidden");
-    $("setup-form").classList.remove("hidden");
-    $("setup-email").value = $("email").value.trim();
-    setStatus($("login-status"), "");
-    $("setup-email").focus();
   }
 
   function login(event) {
@@ -1012,24 +997,29 @@ PAGE_JS = r"""(function () {
     });
   }
 
-  function setupPassword(event) {
+  function showChangePassword() {
+    $("login-view").classList.remove("hidden");
+    $("editor-view").classList.add("hidden");
+    $("login-form").classList.add("hidden");
+    $("code-form").classList.add("hidden");
+    $("password-form").classList.remove("hidden");
+    $("new-password").focus();
+  }
+
+  function changePassword(event) {
     event.preventDefault();
     var status = $("login-status");
-    if ($("setup-password").value !== $("setup-confirm").value) {
+    if ($("new-password").value !== $("repeat-password").value) {
       setStatus(status, "The two passwords do not match.", "error");
       return;
     }
     setStatus(status, "Saving...");
-    call("POST", "api/access/setup", {
-      email: $("setup-email").value.trim(),
-      code: $("setup-code").value.trim(),
-      password: $("setup-password").value
-    }).then(function () {
-      $("setup-code").value = "";
-      $("setup-password").value = "";
-      $("setup-confirm").value = "";
-      showPasswordStep();
-      setStatus(status, "Password saved. Log in with your email and password.", "ok");
+    call("POST", "api/password", { password: $("new-password").value }).then(function () {
+      $("new-password").value = "";
+      $("repeat-password").value = "";
+      setStatus(status, "");
+      $("password-form").classList.add("hidden");
+      return openEditor();
     }).catch(function (err) {
       setStatus(status, err.message, "error");
     });
@@ -1155,9 +1145,7 @@ PAGE_JS = r"""(function () {
   $("login-form").addEventListener("submit", login);
   $("code-form").addEventListener("submit", confirmCode);
   $("code-back").addEventListener("click", function () { setStatus($("login-status"), ""); showPasswordStep(); });
-  $("show-setup").addEventListener("click", showSetupStep);
-  $("setup-form").addEventListener("submit", setupPassword);
-  $("setup-back").addEventListener("click", function () { setStatus($("login-status"), ""); showPasswordStep(); });
+  $("password-form").addEventListener("submit", changePassword);
   $("invite-form").addEventListener("submit", inviteAdmin);
   $("logout").addEventListener("click", logout);
   $("add").addEventListener("click", function () { openForm(null); });
