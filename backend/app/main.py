@@ -271,7 +271,7 @@ async def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> C
     return ChatOut(message_id=message_id, reply=reply, outcome=outcome)
 
 
-SENTENCE_END = re.compile(r"[.!?]\s+")
+SENTENCE_END = re.compile(r"[.!?]\s+|\n+")
 
 
 def _line(event: dict) -> str:
