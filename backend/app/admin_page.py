@@ -38,6 +38,7 @@ PAGE_HTML = r"""<!doctype html>
     .preview { white-space: pre-wrap; overflow: hidden; max-height: 4.5em; color: var(--muted); font-size: 0.92rem; }
     .list { display: flex; flex-direction: column; gap: 10px; }
     .hidden { display: none !important; }
+    .confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--warn); border-radius: 6px; }
     .field { display: flex; flex-direction: column; gap: 6px; }
     .answer { white-space: pre-wrap; border-left: 3px solid var(--line); padding-left: 10px; }
     .status { min-height: 1.4em; }
@@ -104,11 +105,18 @@ PAGE_HTML = r"""<!doctype html>
           <div class="row">
             <button type="submit" id="save">Save</button>
             <button type="button" class="secondary" id="cancel">Cancel</button>
-            <button type="button" class="danger hidden" id="delete">Delete</button>
+            <button type="button" class="danger hidden" id="delete" style="margin-left:auto">Delete</button>
             <button type="button" class="secondary hidden" id="history-toggle">Show history</button>
           </div>
         </form>
         <p id="form-status" class="status"></p>
+        <div id="confirm-delete" class="confirm hidden" role="alertdialog" aria-labelledby="confirm-text">
+          <p id="confirm-text">Delete this section? Its history is deleted too. This cannot be undone.</p>
+          <div class="row">
+            <button type="button" class="danger" id="confirm-yes">Yes, delete it</button>
+            <button type="button" class="secondary" id="confirm-no">Keep it</button>
+          </div>
+        </div>
         <div id="history" class="hidden" style="margin-top:12px"></div>
       </section>
     </div>
@@ -246,6 +254,7 @@ PAGE_JS = r"""(function () {
     $("f-body").value = section ? section.body : "";
     $("f-enabled").checked = section ? section.enabled : true;
     $("delete").classList.toggle("hidden", !section);
+    $("confirm-delete").classList.add("hidden");
     $("history-toggle").classList.toggle("hidden", !section);
     $("history").classList.add("hidden");
     $("history").textContent = "";
@@ -284,9 +293,15 @@ PAGE_JS = r"""(function () {
     }).then(function () { $("save").disabled = false; });
   }
 
+  function askDelete() {
+    if (!editingId) return;
+    $("confirm-delete").classList.remove("hidden");
+    $("confirm-yes").focus();
+  }
+
   function deleteSection() {
     if (!editingId) return;
-    if (!window.confirm("Delete this section? Its history is deleted too. This cannot be undone.")) return;
+    $("confirm-delete").classList.add("hidden");
     call("DELETE", "api/sections/" + editingId).then(function () {
       closeForm();
       setStatus($("list-status"), "Section deleted.", "ok");
@@ -426,7 +441,12 @@ PAGE_JS = r"""(function () {
   $("add").addEventListener("click", function () { openForm(null); });
   $("cancel").addEventListener("click", closeForm);
   $("section-form").addEventListener("submit", saveForm);
-  $("delete").addEventListener("click", deleteSection);
+  $("delete").addEventListener("click", askDelete);
+  $("confirm-yes").addEventListener("click", deleteSection);
+  $("confirm-no").addEventListener("click", function () {
+    $("confirm-delete").classList.add("hidden");
+    $("delete").focus();
+  });
   $("history-toggle").addEventListener("click", toggleHistory);
   $("test-form").addEventListener("submit", runTest);
 
