@@ -47,10 +47,6 @@ The project is hosted on Vercel, and its knowledge is stored in a Postgres datab
 - The voice that reads answers aloud is whichever voice the visitor's browser provides.
 - The twin remembers only the last few exchanges, so very long conversations may lose early context. The full conversation is still kept on screen.
 
-## Interested in this project?
-
-This repository is shared so people can see how an AI assistant like this is put together. To ask about Anish's work, use the chat on the site or reach out through his profile.
-
 ## License
 
 See [LICENSE](LICENSE).
