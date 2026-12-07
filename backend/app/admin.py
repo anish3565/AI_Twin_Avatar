@@ -13,6 +13,8 @@ import re
 import secrets
 from typing import Literal
 
+from html import escape
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -91,16 +93,8 @@ def _current_email(request: Request) -> str:
     return email
 
 
-def require_session(request: Request) -> str:
-    """Any signed-in admin, including one who still has to change the temporary password."""
-    return _current_email(request)
-
-
 def require_admin(request: Request) -> None:
-    """A signed-in admin who has finished setting their own password."""
-    email = _current_email(request)
-    if email != _owner_email() and db.admin_password_pending(email):
-        raise HTTPException(status_code=403, detail="Set your own password first.")
+    _current_email(request)
 
 
 def require_owner(request: Request) -> None:
@@ -144,7 +138,8 @@ class EmailIn(BaseModel):
 class PasswordIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    password: str = Field(min_length=1, max_length=200)
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
 
 
 class SectionIn(BaseModel):
@@ -165,16 +160,38 @@ def _code_hash(challenge_id: str, code: str) -> str:
     return hmac.new(_env("ADMIN_SECRET").encode(), f"{challenge_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
-def _invite_text(email: str, temporary_password: str) -> str:
-    return (
+def _password_ok(email: str, password: str) -> bool:
+    """The owner's password is ADMIN_PASSWORD until the owner changes it in the app; after that the stored hash is used."""
+    if email == _owner_email():
+        stored = db.active_admin_password_hash(email)
+        if stored:
+            return passwords.verify_password(password, stored)
+        return hmac.compare_digest(password.encode(), _env("ADMIN_PASSWORD").encode())
+    return passwords.verify_password(password, db.active_admin_password_hash(email))
+
+
+def _invite_text(email: str, temporary_password: str) -> tuple[str, str]:
+    """Plain-text and HTML versions of the invite. The HTML version bolds each label on its own line."""
+    link = _env("ADMIN_URL")
+    text = (
         "You can view the admin dashboard.\n\n"
-        f"Open {_env('ADMIN_URL')}\n"
-        f"Email: {email}\n"
+        f"Link: {link}\n\n"
+        f"Email: {email}\n\n"
         f"Temporary password: {temporary_password}\n\n"
         "Sign in with this email and temporary password. A login code will be sent to this email. "
-        f"After that you will be asked to choose your own password (at least {passwords.MIN_LENGTH} characters).\n\n"
+        "You can change your password later on the Password tab.\n\n"
         "If you did not expect this email, ignore it."
     )
+    html = (
+        "<p>You can view the admin dashboard.</p>"
+        f"<p><strong>Link:</strong> <a href=\"{escape(link)}\">{escape(link)}</a></p>"
+        f"<p><strong>Email:</strong> {escape(email)}</p>"
+        f"<p><strong>Temporary password:</strong> {escape(temporary_password)}</p>"
+        "<p>Sign in with this email and temporary password. A login code will be sent to this email. "
+        "You can change your password later on the Password tab.</p>"
+        "<p>If you did not expect this email, ignore it.</p>"
+    )
+    return text, html
 
 
 class TestIn(BaseModel):
@@ -205,11 +222,7 @@ async def login(body: LoginIn, request: Request) -> JSONResponse:
     if not login_limiter.allow(_client_key(request)):
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
     email = _normalize_email(body.email)
-    if email == _owner_email():
-        password_ok = hmac.compare_digest(body.password.encode(), _env("ADMIN_PASSWORD").encode())
-    else:
-        password_ok = passwords.verify_password(body.password, db.active_admin_password_hash(email))
-    if not password_ok:
+    if not _password_ok(email, body.password):
         raise HTTPException(status_code=401, detail="Wrong email or password.")
     challenge_id = secrets.token_urlsafe(24)
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -257,8 +270,7 @@ async def login_code(body: CodeIn, request: Request) -> JSONResponse:
     # Access can be revoked between the two steps.
     if email != _owner_email() and not db.admin_may_log_in(email):
         raise HTTPException(status_code=401, detail="This login is no longer allowed.")
-    must_change = email != _owner_email() and db.admin_password_pending(email)
-    response = JSONResponse({"ok": True, "must_change_password": must_change}, headers=PAGE_HEADERS)
+    response = JSONResponse({"ok": True}, headers=PAGE_HEADERS)
     response.delete_cookie(CHALLENGE_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
     session_id = secrets.token_urlsafe(32)
     db.create_admin_session(session_id, SESSION_SECONDS, email)
@@ -285,36 +297,29 @@ async def logout(request: Request) -> JSONResponse:
     return response
 
 
-@router.get("/api/me", dependencies=[Depends(require_session)])
+@router.get("/api/me", dependencies=[Depends(require_admin)])
 async def me(request: Request) -> dict:
     email = _current_email(request)
-    owner = email == _owner_email()
-    return {
-        "ok": True,
-        "email": email,
-        "owner": owner,
-        "must_change_password": not owner and db.admin_password_pending(email),
-    }
+    return {"ok": True, "email": email, "owner": email == _owner_email()}
 
 
-@router.post("/api/password", dependencies=[Depends(require_session), Depends(require_json)])
+@router.post("/api/password", dependencies=[Depends(require_admin), Depends(require_json)])
 async def change_password(body: PasswordIn, request: Request) -> dict:
-    """An admin chooses their own password, replacing the temporary one from the invite email."""
+    """Any signed-in admin, including the owner, can change their own password when they choose. The current password is required."""
     email = _current_email(request)
-    if email == _owner_email():
-        raise HTTPException(status_code=400, detail="The owner password is set in the environment settings.")
     if not password_limiter.allow(_client_key(request)):
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
-    if len(body.password) < passwords.MIN_LENGTH:
+    if not _password_ok(email, body.current_password):
+        raise HTTPException(status_code=401, detail="The current password is wrong.")
+    if len(body.new_password) < passwords.MIN_LENGTH:
         raise HTTPException(status_code=400, detail=f"Use at least {passwords.MIN_LENGTH} characters.")
-    if not db.change_admin_password(email, passwords.hash_password(body.password)):
-        raise HTTPException(status_code=404, detail="Admin not found.")
+    db.save_admin_password(email, passwords.hash_password(body.new_password))
     return {"ok": True}
 
 
 @router.get("/api/access", dependencies=[Depends(require_owner)])
 async def access_list() -> dict:
-    return {"admins": db.list_admin_users()}
+    return {"admins": [a for a in db.list_admin_users() if a["email"] != _owner_email()]}
 
 
 @router.post("/api/access", dependencies=[Depends(require_owner), Depends(require_json)])
@@ -329,7 +334,8 @@ async def access_invite(body: EmailIn) -> dict:
     if not db.invite_admin_user(email, passwords.hash_password(temporary)):
         raise HTTPException(status_code=409, detail="This email is already an admin.")
     try:
-        mailer.send_email(email, "You can view the admin dashboard", _invite_text(email, temporary))
+        text, html = _invite_text(email, temporary)
+        mailer.send_email(email, "You can view the admin dashboard", text, html)
     except Exception:
         db.soft_delete_admin_user(email)
         raise HTTPException(status_code=503, detail="Could not send the invite email. Try again later.")

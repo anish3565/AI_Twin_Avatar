@@ -312,28 +312,16 @@ def invite_admin_user(email: str, password_hash: str) -> bool:
     return row is not None
 
 
-def admin_password_pending(email: str) -> bool:
-    """True while an invited admin still uses the temporary password from their invite email."""
+def save_admin_password(email: str, password_hash: str) -> None:
+    """Save an admin's password and when it was last changed. The owner gets a row here the first time they change it."""
     with _connect() as conn:
-        row = conn.execute(
-            "select password_set_at is null from admin_users where email = %s and deleted_at is null",
-            (email,),
-        ).fetchone()
-    return bool(row and row[0])
-
-
-def change_admin_password(email: str, password_hash: str) -> bool:
-    """Save the admin's own password and record when it was set. Returns False if the admin is revoked or deleted."""
-    with _connect() as conn:
-        row = conn.execute(
+        conn.execute(
             """
-            update admin_users set password_hash = %s, password_set_at = now()
-            where email = %s and revoked_at is null and deleted_at is null
-            returning email
+            insert into admin_users (email, password_hash, password_set_at) values (%s, %s, now())
+            on conflict (email) do update set password_hash = excluded.password_hash, password_set_at = now()
             """,
-            (password_hash, email),
-        ).fetchone()
-    return row is not None
+            (email, password_hash),
+        )
 
 
 def record_admin_login(email: str) -> None:

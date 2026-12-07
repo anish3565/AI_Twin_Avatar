@@ -156,6 +156,7 @@ PAGE_HTML = r"""<!doctype html>
       <a href="#visitors" data-view="visitors">Visitors</a>
       <a href="#questions" data-view="questions">Questions</a>
       <a href="#usage" data-view="usage">Usage</a>
+      <a href="#password" data-view="password">Password</a>
       <a href="#access" data-view="access" id="nav-access" class="hidden">Access</a>
     </nav>
     <button id="logout" class="ghost hidden" type="button" style="margin-left:auto">Log out</button>
@@ -173,14 +174,6 @@ PAGE_HTML = r"""<!doctype html>
         <div class="row">
           <button type="submit">Continue</button>
         </div>
-      </form>
-      <form id="password-form" class="field hidden">
-        <p class="muted">Choose your own password. You will use it from now on, with the code emailed to you at each sign-in. At least 12 characters.</p>
-        <label for="new-password">New password</label>
-        <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
-        <label for="repeat-password">Repeat new password</label>
-        <input id="repeat-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
-        <div class="row"><button type="submit">Save password</button></div>
       </form>
       <form id="code-form" class="field hidden">
         <p class="muted">We emailed a 6-digit code to the admin address. It expires in 10 minutes.</p>
@@ -274,10 +267,29 @@ PAGE_HTML = r"""<!doctype html>
         </section>
       </div>
 
+      <!-- Password: any signed-in admin, optional -->
+      <div id="view-password" class="view hidden">
+        <div class="page-head">
+          <div><h1>Password</h1><p class="muted">Change your password whenever you like. Your current password is needed. The temporary password from your invite email keeps working until you change it.</p></div>
+        </div>
+        <section class="panel" style="margin-top:20px">
+          <form id="change-password-form" class="field">
+            <label for="current-password">Current password</label>
+            <input id="current-password" type="password" autocomplete="current-password" required>
+            <label for="new-password">New password (at least 12 characters)</label>
+            <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
+            <label for="repeat-password">Repeat new password</label>
+            <input id="repeat-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required>
+            <div class="row"><button type="submit" id="change-password-button">Change password</button></div>
+          </form>
+          <p id="password-status" class="status" role="status"></p>
+        </section>
+      </div>
+
       <!-- Access: owner only. Invite admins, revoke, restore, delete -->
       <div id="view-access" class="view hidden">
         <div class="page-head">
-          <div><h1>Access</h1><p class="muted">Invited admins get a temporary password by email and choose their own at first sign-in. Revoked admins cannot log in until restored.</p></div>
+          <div><h1>Access</h1><p class="muted">Invited admins get a temporary password by email. They can change it on the Password tab whenever they like. Revoked admins cannot log in until restored.</p></div>
         </div>
         <section class="panel" style="margin-top:20px">
           <h2>Invite an admin</h2>
@@ -373,7 +385,7 @@ PAGE_HTML = r"""<!doctype html>
 PAGE_JS = r"""(function () {
   "use strict";
 
-  var VIEWS = ["knowledge", "visitors", "questions", "usage", "access"];
+  var VIEWS = ["knowledge", "visitors", "questions", "usage", "password", "access"];
   var VISIT_LIMIT = 25;
   var PROVIDER_COLORS = ["#6ea8fe", "#f5b53b", "#3ddc97", "#c084fc", "#ff8a8a"];
   var OUTCOMES = {
@@ -504,10 +516,6 @@ PAGE_JS = r"""(function () {
   function openEditor() {
     return call("GET", "api/me").then(function (me) {
       isOwner = !!me.owner;
-      if (me.must_change_password) {
-        showChangePassword();
-        return;
-      }
       showEditor();
     });
   }
@@ -979,7 +987,6 @@ PAGE_JS = r"""(function () {
 
   function showPasswordStep() {
     $("code-form").classList.add("hidden");
-    $("password-form").classList.add("hidden");
     $("login-form").classList.remove("hidden");
     $("email").focus();
   }
@@ -997,32 +1004,26 @@ PAGE_JS = r"""(function () {
     });
   }
 
-  function showChangePassword() {
-    $("login-view").classList.remove("hidden");
-    $("editor-view").classList.add("hidden");
-    $("login-form").classList.add("hidden");
-    $("code-form").classList.add("hidden");
-    $("password-form").classList.remove("hidden");
-    $("new-password").focus();
-  }
-
   function changePassword(event) {
     event.preventDefault();
-    var status = $("login-status");
+    var status = $("password-status");
     if ($("new-password").value !== $("repeat-password").value) {
-      setStatus(status, "The two passwords do not match.", "error");
+      setStatus(status, "The two new passwords do not match.", "error");
       return;
     }
     setStatus(status, "Saving...");
-    call("POST", "api/password", { password: $("new-password").value }).then(function () {
+    $("change-password-button").disabled = true;
+    call("POST", "api/password", {
+      current_password: $("current-password").value,
+      new_password: $("new-password").value
+    }).then(function () {
+      $("current-password").value = "";
       $("new-password").value = "";
       $("repeat-password").value = "";
-      setStatus(status, "");
-      $("password-form").classList.add("hidden");
-      return openEditor();
+      setStatus(status, "Password changed. Use the new one the next time you sign in.", "ok");
     }).catch(function (err) {
-      setStatus(status, err.message, "error");
-    });
+      if (!expired(err)) setStatus(status, err.message, "error");
+    }).then(function () { $("change-password-button").disabled = false; });
   }
 
   function confirmCode(event) {
@@ -1128,7 +1129,12 @@ PAGE_JS = r"""(function () {
   function inviteAdmin(event) {
     event.preventDefault();
     var status = $("invite-status");
-    var email = $("invite-email").value.trim();
+    var email = $("invite-email").value.trim().toLowerCase();
+    var already = admins.some(function (a) { return a.email === email; });
+    if (already) {
+      setStatus(status, email + " is already an admin.", "error");
+      return;
+    }
     setStatus(status, "Sending invite...");
     $("invite-button").disabled = true;
     call("POST", "api/access", { email: email }).then(function () {
@@ -1145,7 +1151,7 @@ PAGE_JS = r"""(function () {
   $("login-form").addEventListener("submit", login);
   $("code-form").addEventListener("submit", confirmCode);
   $("code-back").addEventListener("click", function () { setStatus($("login-status"), ""); showPasswordStep(); });
-  $("password-form").addEventListener("submit", changePassword);
+  $("change-password-form").addEventListener("submit", changePassword);
   $("invite-form").addEventListener("submit", inviteAdmin);
   $("logout").addEventListener("click", logout);
   $("add").addEventListener("click", function () { openForm(null); });
