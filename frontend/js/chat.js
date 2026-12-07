@@ -425,7 +425,7 @@ if (SpeechRecognitionAPI) {
     micOn = on;
     mic.classList.toggle("listening", on);
     orbWrap.hidden = !on && !voiceMode;
-    if (voiceMode) mic.textContent = on ? "Stop mic" : "Start mic";
+    if (voiceMode) mic.textContent = on ? "Mic on" : "Mic off";
     voiceNote.hidden = !on;
     caption.textContent = "";
     if (on) {
