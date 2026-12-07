@@ -271,7 +271,7 @@ async def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> C
     return ChatOut(message_id=message_id, reply=reply, outcome=outcome)
 
 
-SENTENCE_END = re.compile(r"[.!?]\s")
+SENTENCE_END = re.compile(r"[.!?]\s+")
 
 
 def _line(event: dict) -> str:
@@ -282,8 +282,9 @@ def _complete_sentences(buffer: str) -> tuple[list[str], str]:
     sentences = []
     start = 0
     for match in SENTENCE_END.finditer(buffer):
-        sentence = buffer[start:match.end()].strip()
-        if sentence:
+        # Keep the whitespace after each sentence, so line breaks survive when the pieces are joined.
+        sentence = buffer[start:match.end()].lstrip()
+        if sentence.strip():
             sentences.append(sentence)
         start = match.end()
     return sentences, buffer[start:]
@@ -296,6 +297,7 @@ def trim_to_limit(text: str, limit: int) -> str:
         sentences.append(rest.strip())
     kept: list[str] = []
     for sentence in sentences:
+        sentence = sentence.strip()
         if len(" ".join([*kept, sentence])) > limit:
             break
         kept.append(sentence)
@@ -368,7 +370,7 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
                 if not spoken:
                     state.update(outcome="error", error_type="EmptyReply", reply=f"Sorry, I couldn't answer right now. {contact_line()}".strip())
                 else:
-                    state.update(outcome="answered", reply=" ".join(spoken))
+                    state.update(outcome="answered", reply="".join(spoken).strip())
     except Exception as exc:
         state.update(
             outcome="error",

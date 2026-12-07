@@ -165,7 +165,7 @@ def test_stream_emits_sentences_then_end(monkeypatch, client, saved):
     events = stream_events(client, "What did you build?")
     sentences = [e["text"] for e in events if e["type"] == "sentence"]
     end = events[-1]
-    assert sentences == ["I built a chatbot for STPI.", "It runs on FastAPI."]
+    assert "".join(sentences) == "I built a chatbot for STPI. It runs on FastAPI."
     assert end["type"] == "end"
     assert end["outcome"] == "answered"
     assert end["reply"] == "I built a chatbot for STPI. It runs on FastAPI."
@@ -189,7 +189,7 @@ def test_stream_unsafe_sentence_stops_and_replaces(monkeypatch, client, saved):
     stub_stream(monkeypatch, ["Sure, I can help. ", "KNOWLEDGE: secret stuff. ", "More text after."])
     events = stream_events(client, "Tell me about projects")
     sentences = [e["text"] for e in events if e["type"] == "sentence"]
-    assert sentences == ["Sure, I can help."]
+    assert "".join(sentences).strip() == "Sure, I can help."
     assert events[-1]["outcome"] == "refused"
     assert events[-1]["reply"] == SAFE_FALLBACK_REPLY
     assert saved["messages"][0]["outcome"] == "refused"
@@ -255,7 +255,7 @@ def test_stream_voice_over_limit_stops_at_whole_sentences(monkeypatch, client):
     events = stream_events(client, "Tell me more", voice=True)
     spoken = [e["text"] for e in events if e["type"] == "sentence"]
     assert events[-1]["outcome"] == "answered"
-    assert events[-1]["reply"] == " ".join(spoken)
+    assert events[-1]["reply"] == "".join(spoken).strip()
     assert len(events[-1]["reply"]) <= 400
     assert stream_events(client, "Tell me more")[-1]["outcome"] == "answered"
 
@@ -524,3 +524,10 @@ def test_stream_drops_trailing_unknown(monkeypatch, client, saved):
     assert end["outcome"] == "answered"
     assert end["reply"] == "I graduated in May 2024 with a CGPA of 7.60."
     assert "UNKNOWN" not in " ".join(e["text"] for e in events if e["type"] == "sentence")
+
+
+def test_stream_keeps_line_breaks_between_items(monkeypatch, client, saved):
+    stub_stream(monkeypatch, ["Here are my projects:\n", "- Alpha does X.\n", "- Beta does Y."])
+    events = stream_events(client, "What projects have you built?")
+    assert events[-1]["outcome"] == "answered"
+    assert events[-1]["reply"] == "Here are my projects:\n- Alpha does X.\n- Beta does Y."

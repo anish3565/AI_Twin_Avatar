@@ -544,7 +544,7 @@ async function answerStreaming(message, thinking, voice) {
               thinking.remove();
               bubble = createMessage("", "bot");
             }
-            shown = shown ? shown + " " + event.text : event.text;
+            shown += event.text;
             bubble.textContent = shown;
             log.scrollTop = log.scrollHeight;
             speakAppend(speech, event.text);
