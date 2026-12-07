@@ -21,6 +21,7 @@ class FakeMail:
         self.codes: list[str] = []
         self.recipients: list[str] = []
         self.emails: list[tuple[str, str, str]] = []
+        self.html: list[str | None] = []
         self.fail = False
 
     def send_code(self, code, minutes, to=None):
@@ -29,10 +30,11 @@ class FakeMail:
         self.codes.append(code)
         self.recipients.append(to)
 
-    def send_email(self, to, subject, text):
+    def send_email(self, to, subject, text, html=None):
         if self.fail:
             raise RuntimeError("smtp down")
         self.emails.append((to, subject, text))
+        self.html.append(html)
 
 
 @pytest.fixture
@@ -98,7 +100,7 @@ def _drop_sessions(stored_sessions, email):
 @pytest.fixture
 def admin_users(monkeypatch, stored_sessions):
     """In-memory stand-in for admin_users. Mirrors the database rules: only active admins can log in,
-    an invited admin stays pending until they choose their own password, and revoking or deleting drops sessions."""
+    the temporary password never expires, and revoking or deleting drops sessions."""
     rows: dict[str, dict] = {}
 
     def invite(email, password_hash):
@@ -112,16 +114,10 @@ def admin_users(monkeypatch, stored_sessions):
         }
         return True
 
-    def change_password(email, password_hash):
-        row = rows.get(email)
-        if not row or row["revoked"] or row["deleted"]:
-            return False
+    def save_password(email, password_hash):
+        row = rows.setdefault(email, {"hash": None, "password_set": None, "invited_at": time.time(),
+                                      "first": None, "last": None, "revoked": False, "deleted": False})
         row.update(hash=password_hash, password_set=time.time())
-        return True
-
-    def pending(email):
-        row = rows.get(email)
-        return bool(row and not row["deleted"] and row["password_set"] is None)
 
     def active_hash(email):
         row = rows.get(email)
@@ -164,8 +160,7 @@ def admin_users(monkeypatch, stored_sessions):
         ]
 
     monkeypatch.setattr(db, "invite_admin_user", invite)
-    monkeypatch.setattr(db, "change_admin_password", change_password)
-    monkeypatch.setattr(db, "admin_password_pending", pending)
+    monkeypatch.setattr(db, "save_admin_password", save_password)
     monkeypatch.setattr(db, "active_admin_password_hash", active_hash)
     monkeypatch.setattr(db, "admin_may_log_in", may_log_in)
     monkeypatch.setattr(db, "record_admin_login", record_login)
@@ -231,18 +226,18 @@ def temporary_password_from(mail) -> str:
     return line.split(": ", 1)[1]
 
 
-def choose_password(client, token, password=PASSWORD):
-    return client.post(f"/{ADMIN_PATH}/api/password", json={"password": password},
+def change_password(client, token, current, new):
+    return client.post(f"/{ADMIN_PATH}/api/password",
+                       json={"current_password": current, "new_password": new},
                        headers=with_session(token))
 
 
 def invite_and_activate(client, mail, owner_token, email) -> str:
-    """Invite an admin, sign in with the temporary password, choose their own password.
-    Returns a session for the new admin."""
+    """Invite an admin, then have them choose PASSWORD in the app. Returns a session for the new admin."""
     assert invite(client, owner_token, email).status_code == 200
     temp = temporary_password_from(mail)
     session = full_login(client, mail, email=email, password=temp)
-    assert choose_password(client, session).status_code == 200
+    assert change_password(client, session, temp, PASSWORD).status_code == 200
     return full_login(client, mail, email=email, password=PASSWORD)
 
 
@@ -296,7 +291,7 @@ def test_correct_code_starts_a_session(client, mail):
     assert token
     res = client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(token))
     assert res.status_code == 200
-    assert res.json() == {"ok": True, "email": OWNER, "owner": True, "must_change_password": False}
+    assert res.json() == {"ok": True, "email": OWNER, "owner": True}
 
 
 def test_session_cookie_is_strict_and_httponly(client, mail):
@@ -448,6 +443,10 @@ def test_invited_admin_gets_the_link_and_a_temporary_password(client, mail):
     assert to == "friend@example.com"
     assert ADMIN_URL in text
     assert "Email: friend@example.com" in text
+    assert "Link: " + ADMIN_URL in text
+    html = mail.html[-1]
+    assert "<strong>Link:</strong>" in html and "<strong>Email:</strong>" in html
+    assert "<strong>Temporary password:</strong>" in html
     assert len(temporary_password_from(mail)) >= 12
 
 
@@ -460,46 +459,56 @@ def test_invited_admin_signs_in_with_the_temporary_password(client, mail):
     assert mail.recipients[-1] == "friend@example.com"
 
 
-def test_first_sign_in_requires_a_new_password(client, mail, admin_users):
+def test_first_sign_in_needs_no_password_change(client, mail, admin_users):
     token = full_login(client, mail)
     invite(client, token, "friend@example.com")
     temp = temporary_password_from(mail)
     session = full_login(client, mail, email="friend@example.com", password=temp)
 
     me = client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(session)).json()
-    assert me["must_change_password"] is True
-    # Until the password is changed, the admin pages are closed.
-    assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(session)).status_code == 403
-
-    assert choose_password(client, session).status_code == 200
+    assert "must_change_password" not in me
     assert client.get(f"/{ADMIN_PATH}/api/sections", headers=with_session(session)).status_code == 200
-    assert client.get(f"/{ADMIN_PATH}/api/me", headers=with_session(session)).json()["must_change_password"] is False
+    assert admin_users["friend@example.com"]["first"] is not None
+    assert admin_users["friend@example.com"]["password_set"] is None  # still the temporary password
 
-    # The temporary password stops working; the new one works.
+
+def test_temporary_password_keeps_working_until_changed(client, mail):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    temp = temporary_password_from(mail)
+    for _ in range(3):
+        assert password_step(client, email="friend@example.com", password=temp).status_code == 200
+
+
+def test_admin_can_change_their_own_password_when_they_choose(client, mail, admin_users):
+    token = full_login(client, mail)
+    invite(client, token, "friend@example.com")
+    temp = temporary_password_from(mail)
+    friend_token = full_login(client, mail, email="friend@example.com", password=temp)
+
+    assert change_password(client, friend_token, "wrong-current-password", PASSWORD).status_code == 401
+    assert change_password(client, friend_token, temp, "short").status_code == 400
+    assert change_password(client, friend_token, temp, PASSWORD).status_code == 200
+
     assert password_step(client, email="friend@example.com", password=temp).status_code == 401
     assert password_step(client, email="friend@example.com", password=PASSWORD).status_code == 200
-
-    row = admin_users["friend@example.com"]
-    assert row["password_set"] is not None
-    assert row["first"] is not None and row["last"] is not None
-    assert row["hash"].startswith("scrypt$")
-    assert PASSWORD not in row["hash"] and temp not in row["hash"]
+    assert admin_users["friend@example.com"]["password_set"] is not None
+    assert PASSWORD not in admin_users["friend@example.com"]["hash"]
 
 
-def test_new_password_must_be_long_enough(client, mail):
+def test_owner_can_change_the_owner_password_in_the_app(client, mail):
     token = full_login(client, mail)
-    session = invite_and_activate_pending(client, mail, token, "friend@example.com")
-    assert choose_password(client, session, password="short").status_code == 400
+    new_owner_password = "owner-new-password-123"
+    assert change_password(client, token, "wrong-current-password", new_owner_password).status_code == 401
+    assert change_password(client, token, PASSWORD, new_owner_password).status_code == 200
+
+    assert password_step(client, password=PASSWORD).status_code == 401
+    assert password_step(client, password=new_owner_password).status_code == 200
 
 
-def invite_and_activate_pending(client, mail, owner_token, email) -> str:
-    assert invite(client, owner_token, email).status_code == 200
-    return full_login(client, mail, email=email, password=temporary_password_from(mail))
-
-
-def test_owner_password_cannot_be_changed_here(client, mail):
+def test_owner_is_not_listed_among_admins(client, mail):
     token = full_login(client, mail)
-    assert choose_password(client, token).status_code == 400
+    assert client.get(f"/{ADMIN_PATH}/api/access", headers=with_session(token)).json()["admins"] == []
 
 
 def test_stored_password_hash_verifies_only_the_right_password():
@@ -557,6 +566,8 @@ def test_owner_email_and_duplicates_are_refused(client, mail):
     assert invite(client, token, OWNER).status_code == 400
     assert invite(client, token, "friend@example.com").status_code == 200
     assert invite(client, token, "friend@example.com").status_code == 409
+    # The same address in another capitalisation is still a duplicate.
+    assert invite(client, token, "Friend@Example.com").status_code == 409
 
 
 def test_invalid_email_is_refused(client, mail):
