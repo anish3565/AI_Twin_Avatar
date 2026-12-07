@@ -8,10 +8,11 @@ If any of ADMIN_PASSWORD, ADMIN_SECRET or the email settings are missing, none o
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -282,3 +283,47 @@ async def test_question(body: TestIn, request: Request) -> TestOut:
     if not reply_is_safe(text, knowledge):
         return TestOut(outcome="refused", reply="The reply guard would block this answer.", provider=result.provider)
     return TestOut(outcome="answered", reply=text, provider=result.provider)
+
+
+UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+@router.get("/api/visitors", dependencies=[Depends(require_admin)])
+async def visitors(limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0)) -> dict:
+    return {
+        "sessions": db.list_visitor_sessions(limit, offset),
+        "total": db.count_sessions(),
+    }
+
+
+@router.get("/api/visitors/{session_id}/messages", dependencies=[Depends(require_admin)])
+async def visitor_messages(session_id: str) -> dict:
+    if not UUID_PATTERN.match(session_id):
+        raise HTTPException(status_code=404, detail="Visit not found.")
+    return {"messages": db.session_messages(session_id)}
+
+
+@router.get("/api/metrics", dependencies=[Depends(require_admin)])
+async def metrics(days: int = Query(default=30, ge=1, le=365)) -> dict:
+    return {
+        "days": days,
+        "totals": db.outcome_totals(days),
+        "questions": db.question_metrics(days, 200),
+    }
+
+
+@router.get("/api/usage", dependencies=[Depends(require_admin)])
+async def usage(days: int = Query(default=30, ge=1, le=365)) -> dict:
+    daily = db.usage_daily(days)
+    by_provider: dict[str, dict] = {}
+    for row in daily:
+        total = by_provider.setdefault(
+            row["provider"], {"provider": row["provider"], "requests": 0, "tokens": 0, "errors": 0, "fallbacks": 0}
+        )
+        for key in ("requests", "tokens", "errors", "fallbacks"):
+            total[key] += row[key]
+    return {
+        "days": days,
+        "daily": daily,
+        "by_provider": sorted(by_provider.values(), key=lambda t: -t["requests"]),
+    }

@@ -1,5 +1,6 @@
 import os
 import re
+from urllib.parse import urlsplit
 
 MAX_MESSAGE_CHARS = 1000
 MAX_REPLY_CHARS = 700
@@ -66,18 +67,25 @@ def _allowed_emails() -> set[str]:
     return {value} if value else set()
 
 
-def reply_is_safe(reply: str, knowledge: str | None = None) -> bool:
+def unsafe_reason(reply: str, knowledge: str | None = None) -> str | None:
+    """Why a reply must not be shown, or None when it is safe. The reason is saved with refused messages."""
     if len(reply) > MAX_REPLY_CHARS:
-        return False
+        return "too_long"
     lowered = reply.lower()
     if any(marker.lower() in lowered for marker in _LEAK_MARKERS):
-        return False
+        return "leaked_rules"
     allowed_urls = _allowed_urls(knowledge)
     for url in _URL.findall(reply):
         if _normalise_url(url) not in allowed_urls:
-            return False
+            # Only the host is kept, so the log shows where the link pointed without storing the full address.
+            host = urlsplit(_normalise_url(url) if "://" in url else "https://" + url).hostname or "unknown"
+            return f"unlisted_link:{host}"
     allowed_emails = _allowed_emails()
     for email in _EMAIL.findall(reply):
         if email.lower() not in allowed_emails:
-            return False
-    return True
+            return "unlisted_email"
+    return None
+
+
+def reply_is_safe(reply: str, knowledge: str | None = None) -> bool:
+    return unsafe_reason(reply, knowledge) is None
