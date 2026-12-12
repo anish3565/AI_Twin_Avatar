@@ -14,6 +14,13 @@ OWNER = "owner@example.com"
 ADMIN_URL = "https://admin.example.com/admin/"
 
 
+@pytest.fixture(autouse=True)
+def no_real_database(monkeypatch):
+    """Every test gets empty knowledge instead of a real database. Tests that need data set their own."""
+    monkeypatch.setattr(db, "list_sections", lambda: [])
+    monkeypatch.setattr(db, "fetch_sections", lambda: [])
+
+
 class FakeMail:
     """Captures what the server would email, so tests can read codes and invites."""
 
