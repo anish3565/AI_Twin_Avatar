@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="frontend/logo.svg" width="96" alt="ThatMe logo: a robot head with a spark on top">
+  <img src="frontend/logo.svg" width="96" alt="Logo: a robot head with a spark on top">
 </p>
 
 # AI Twin Avatar
