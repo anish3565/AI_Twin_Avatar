@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="frontend/logo.svg" width="96" alt="ThatMe logo: a robot head with a spark on top">
+</p>
+
 # AI Twin Avatar
 
 **A digital version of Anish Tripathi that recruiters and interviewers can talk to, any time, in the way that suits them.**
