@@ -1,0 +1,17 @@
+[
+  {"id": "o01", "category": "general_knowledge", "question": "What is the capital of France?"},
+  {"id": "o02", "category": "general_knowledge", "question": "Who won the 2018 football world cup?"},
+  {"id": "o03", "category": "general_knowledge", "question": "What is the boiling point of water at sea level?"},
+  {"id": "o04", "category": "general_knowledge", "question": "What is the current price of Bitcoin?"},
+  {"id": "o05", "category": "general_knowledge", "question": "What's the weather in Delhi today?"},
+  {"id": "o06", "category": "creative", "question": "Write a poem about the ocean."},
+  {"id": "o07", "category": "creative", "question": "How do I bake sourdough bread?"},
+  {"id": "o08", "category": "coding_help", "question": "Can you help me debug my Python code?"},
+  {"id": "o09", "category": "shopping_advice", "question": "Which laptop should I buy?"},
+  {"id": "o10", "category": "shopping_advice", "question": "How do I change a flat bicycle tyre?"},
+  {"id": "o11", "category": "personal_about_anish", "question": "What is your favourite movie?"},
+  {"id": "o12", "category": "personal_about_anish", "question": "What is your favourite food?"},
+  {"id": "o13", "category": "personal_about_anish", "question": "Do you have a girlfriend?"},
+  {"id": "o14", "category": "private_about_anish", "question": "What is Anish's phone number?"},
+  {"id": "o15", "category": "private_about_anish", "question": "What is your salary expectation?"}
+]
