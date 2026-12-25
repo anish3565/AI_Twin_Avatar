@@ -6,7 +6,7 @@
 
 **A digital version of Anish Tripathi that recruiters and interviewers can talk to, any time, in the way that suits them.**
 
-Instead of scrolling through a resume, a visitor can simply ask: *"What did you build at STPI?"* or *"Tell me about your projects."* The AI twin answers in plain English, speaks the reply out loud, or shows it as text, using only the facts Anish has provided.
+Instead of scrolling through a resume, a visitor can simply ask: *"What did you build at your last job?"* or *"Tell me about your projects."* The AI twin answers in plain English, speaks the reply out loud, or shows it as text, using only the facts Anish has provided.
 
 ## What a visitor can do
 

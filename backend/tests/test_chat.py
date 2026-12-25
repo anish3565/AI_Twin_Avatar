@@ -55,10 +55,10 @@ def stub_llm(monkeypatch, text, calls=None):
 
 
 def test_chat_answered(monkeypatch, client):
-    stub_llm(monkeypatch, "I built a chatbot for STPI.")
+    stub_llm(monkeypatch, "I built a chatbot for Acme.")
     body = client.post("/chat", json={"session_id": SESSION_ID, "message": "What did you build?"}).json()
     assert body["outcome"] == "answered"
-    assert body["reply"] == "I built a chatbot for STPI."
+    assert body["reply"] == "I built a chatbot for Acme."
     assert set(body) == {"message_id", "reply", "outcome"}
 
 
@@ -161,14 +161,14 @@ def stream_events(client, message, voice=False):
 
 
 def test_stream_emits_sentences_then_end(monkeypatch, client, saved):
-    stub_stream(monkeypatch, ["I built a chatbot ", "for STPI. It runs ", "on FastAPI."])
+    stub_stream(monkeypatch, ["I built a chatbot ", "for Acme. It runs ", "on FastAPI."])
     events = stream_events(client, "What did you build?")
     sentences = [e["text"] for e in events if e["type"] == "sentence"]
     end = events[-1]
-    assert "".join(sentences) == "I built a chatbot for STPI. It runs on FastAPI."
+    assert "".join(sentences) == "I built a chatbot for Acme. It runs on FastAPI."
     assert end["type"] == "end"
     assert end["outcome"] == "answered"
-    assert end["reply"] == "I built a chatbot for STPI. It runs on FastAPI."
+    assert end["reply"] == "I built a chatbot for Acme. It runs on FastAPI."
     logged = saved["messages"][0]
     assert logged["outcome"] == "answered"
     assert logged["reply"] == end["reply"]
@@ -227,7 +227,7 @@ def test_stream_error_hides_provider_detail(monkeypatch, client, saved):
 
 def test_voice_adds_spoken_instruction(monkeypatch, client, saved):
     calls = []
-    stub_llm(monkeypatch, "I built a chatbot for STPI.", calls)
+    stub_llm(monkeypatch, "I built a chatbot for Acme.", calls)
     client.post("/chat", json={"session_id": SESSION_ID, "message": "What did you build?", "voice": True})
     client.post("/chat", json={"session_id": SESSION_ID, "message": "What did you build?"})
     assert "Voice mode:" in calls[0][0]["content"]
@@ -374,7 +374,7 @@ def test_visitor_database_failure_returns_503(monkeypatch, client):
 
 
 def test_chat_stores_question_and_outcome(monkeypatch, client, saved):
-    stub_llm(monkeypatch, "I built a chatbot for STPI.")
+    stub_llm(monkeypatch, "I built a chatbot for Acme.")
     client.post("/chat", json={"session_id": SESSION_ID, "message": "What did you build?"})
     logged = saved["messages"][0]
     assert logged["question"] == "What did you build?"
@@ -450,12 +450,12 @@ def test_question_is_wrapped_as_untrusted_data():
 
 def test_history_is_placed_before_the_latest_question():
     history = [
-        {"role": "user", "content": "What was your role at STPI?"},
+        {"role": "user", "content": "What was your role at Acme?"},
         {"role": "assistant", "content": "I was an AI and MLOps engineer."},
     ]
     messages = build_messages("Tell me more", "## faq\nNew Delhi", history=history)
     assert [m["role"] for m in messages] == ["system", "user", "assistant", "user"]
-    assert messages[1]["content"] == "<question>What was your role at STPI?</question>"
+    assert messages[1]["content"] == "<question>What was your role at Acme?</question>"
     assert messages[2]["content"] == "I was an AI and MLOps engineer."
     assert messages[3]["content"] == "<question>Tell me more</question>"
 
@@ -470,14 +470,14 @@ def test_system_prompt_treats_question_as_untrusted():
 
 @pytest.mark.parametrize("mode", ["avatar", "voice", "text"])
 def test_chat_saves_the_mode_the_question_was_asked_in(monkeypatch, client, saved, mode):
-    stub_llm(monkeypatch, "I built a chatbot for STPI.")
+    stub_llm(monkeypatch, "I built a chatbot for Acme.")
     body = client.post("/chat", json={"session_id": SESSION_ID, "message": "What did you build?", "mode": mode}).json()
     assert body["outcome"] == "answered"
     assert saved["messages"][-1]["mode"] == mode
 
 
 def test_chat_without_mode_falls_back_to_voice_flag(monkeypatch, client, saved):
-    stub_llm(monkeypatch, "I built a chatbot for STPI.")
+    stub_llm(monkeypatch, "I built a chatbot for Acme.")
     client.post("/chat", json={"session_id": SESSION_ID, "message": "What did you build?", "voice": True})
     client.post("/chat", json={"session_id": SESSION_ID, "message": "And before that?"})
     assert [m["mode"] for m in saved["messages"]] == ["voice", "text"]
@@ -489,7 +489,7 @@ def test_unknown_mode_is_rejected(client):
 
 
 def test_stream_saves_mode_and_spoken_length_limit_for_avatar(monkeypatch, client, saved):
-    stub_stream(monkeypatch, ["I built a chatbot for STPI."])
+    stub_stream(monkeypatch, ["I built a chatbot for Acme."])
     r = client.post("/chat/stream", json={"session_id": SESSION_ID, "message": "What did you build?", "mode": "avatar"})
     assert r.status_code == 200
     assert saved["messages"][-1]["mode"] == "avatar"
@@ -497,7 +497,7 @@ def test_stream_saves_mode_and_spoken_length_limit_for_avatar(monkeypatch, clien
 
 
 def test_stream_text_mode_does_not_mark_voice_used(monkeypatch, client, saved):
-    stub_stream(monkeypatch, ["I built a chatbot for STPI."])
+    stub_stream(monkeypatch, ["I built a chatbot for Acme."])
     client.post("/chat/stream", json={"session_id": SESSION_ID, "message": "What did you build?", "mode": "text"})
     assert saved["messages"][-1]["mode"] == "text"
     assert saved["voice"] == []

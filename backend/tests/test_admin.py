@@ -415,13 +415,13 @@ def test_test_box_blocks_injection_without_calling_the_model(monkeypatch, client
 
 def test_test_box_answers_with_live_knowledge(monkeypatch, client, mail):
     async def fake(messages):
-        return LLMResult(text="I worked on the STPI chatbot.", provider="groq", model="m",
+        return LLMResult(text="I worked on the Acme chatbot.", provider="groq", model="m",
                          prompt_tokens=1, completion_tokens=1, fallback_used=False)
     monkeypatch.setattr(llm, "complete", fake)
-    monkeypatch.setattr(db, "fetch_sections", lambda: [("Work", "STPI chatbot.", True)])
+    monkeypatch.setattr(db, "fetch_sections", lambda: [("Work", "Acme chatbot.", True)])
     token = full_login(client, mail)
     res = client.post(f"/{ADMIN_PATH}/api/test", json={"question": "What did you build?"}, headers=with_session(token))
-    assert res.json() == {"outcome": "answered", "reply": "I worked on the STPI chatbot.", "provider": "groq"}
+    assert res.json() == {"outcome": "answered", "reply": "I worked on the Acme chatbot.", "provider": "groq"}
 
 
 def test_page_is_not_indexed_and_has_its_own_policy(client):
