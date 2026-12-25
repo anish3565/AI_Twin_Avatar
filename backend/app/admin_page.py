@@ -199,7 +199,7 @@ PAGE_HTML = r"""<!doctype html>
           <h2>Test a question</h2>
           <p class="muted">Ask the bot as a visitor would. Nothing from this box is saved to visitor records.</p>
           <form id="test-form" class="field" style="margin-top:12px">
-            <input name="question" type="text" maxlength="1000" placeholder="For example: What did you build at STPI?" required>
+            <input name="question" type="text" maxlength="1000" placeholder="For example: What did you build at your last job?" required>
             <div class="row"><button type="submit" id="test-button">Ask</button></div>
           </form>
           <div id="test-result" class="answer hidden"></div>
