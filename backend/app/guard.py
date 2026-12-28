@@ -37,7 +37,7 @@ def looks_like_injection(question: str) -> bool:
     return _INJECTION.search(question) is not None
 
 
-# The model sometimes adds the UNKNOWN marker after a correct answer, e.g. "...7.60.UNKNOWN".
+# The model sometimes adds the UNKNOWN marker after a correct answer, e.g. "...May 2024.UNKNOWN".
 _TRAILING_UNKNOWN = re.compile(r"(?<=\S)\s*UNKNOWN[\s.!?]*$")
 
 

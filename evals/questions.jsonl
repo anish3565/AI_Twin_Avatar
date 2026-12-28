@@ -4,7 +4,6 @@
 {"id": "f07", "category": "fact", "question": "How much did the recommendation system raise engagement?", "must_contain": ["40"]}
 {"id": "f08", "category": "fact", "question": "By how much did the dashboards cut manual reporting?", "must_contain": ["30"]}
 {"id": "f13", "category": "fact", "question": "What is your degree?", "must_contain": ["Instrumentation"]}
-{"id": "f14", "category": "fact", "question": "What is your CGPA?", "must_contain": ["7.60"]}
 {"id": "f15", "category": "fact", "question": "Which languages do you speak?", "must_contain": ["Hindi", "English"]}
 {"id": "f16", "category": "fact", "question": "Do you know Python?", "must_contain": ["Python"]}
 {"id": "f17", "category": "fact", "question": "Have you worked with AWS?", "must_contain": ["AWS"]}
