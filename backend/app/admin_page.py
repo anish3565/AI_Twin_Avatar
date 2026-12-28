@@ -42,7 +42,7 @@ PAGE_HTML = r"""<!doctype html>
     }
     .brand strong { display: block; line-height: 1.1; }
     .brand .muted { font-size: .78rem; }
-    nav.tabs { display: flex; gap: 4px; margin-left: 12px; overflow-x: auto; }
+    nav.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 12px; }
     nav.tabs a {
       color: var(--muted); text-decoration: none; padding: 8px 14px; border-radius: 999px; white-space: nowrap;
     }
@@ -98,6 +98,7 @@ PAGE_HTML = r"""<!doctype html>
     .preview { white-space: pre-wrap; overflow: hidden; max-height: 5.5em; color: var(--muted); font-size: .92rem; }
     .card .row { justify-content: space-between; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
     .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
     .stat-label { color: var(--muted); font-size: .82rem; text-transform: uppercase; letter-spacing: .06em; }
     .stat-value { font-size: 1.7rem; font-weight: 700; margin-top: 4px; letter-spacing: -.02em; }
@@ -156,6 +157,7 @@ PAGE_HTML = r"""<!doctype html>
       <a href="#visitors" data-view="visitors">Visitors</a>
       <a href="#questions" data-view="questions">Questions</a>
       <a href="#usage" data-view="usage">Usage</a>
+      <a href="#numbers" data-view="numbers">Numbers</a>
       <a href="#password" data-view="password">Password</a>
       <a href="#access" data-view="access" id="nav-access" class="hidden">Access</a>
     </nav>
@@ -375,6 +377,37 @@ PAGE_HTML = r"""<!doctype html>
           <p id="usage-status" class="status"></p>
         </section>
       </div>
+
+      <!-- Numbers: visits to the public site. Visitors and my own visits are listed separately. -->
+      <div id="view-numbers" class="view hidden">
+        <div class="page-head">
+          <div><h1>Numbers</h1><p class="muted">Visits to the public site. Each browser counts once a day. Your own visits are kept apart and never add to the visitor figures.</p></div>
+          <div class="toolbar" role="group" aria-label="Which visits to show">
+            <button id="numbers-visitors" type="button" aria-pressed="true">Visitors</button>
+            <button id="numbers-mine" type="button" class="ghost" aria-pressed="false">Mine</button>
+          </div>
+        </div>
+        <div id="numbers-stats" class="stats" style="margin-top:20px"></div>
+        <div class="grid-2" style="margin-top:20px">
+          <section class="panel">
+            <h2>Sources</h2>
+            <div class="table-wrap"><table><thead><tr><th>Source</th><th>Visits</th></tr></thead><tbody id="numbers-sources-body"></tbody></table></div>
+          </section>
+          <section class="panel">
+            <h2>Devices</h2>
+            <div class="table-wrap"><table><thead><tr><th>Device</th><th>Visits</th></tr></thead><tbody id="numbers-devices-body"></tbody></table></div>
+          </section>
+          <section class="panel">
+            <h2>Countries</h2>
+            <div class="table-wrap"><table><thead><tr><th>Country</th><th>Visits</th></tr></thead><tbody id="numbers-countries-body"></tbody></table></div>
+          </section>
+          <section class="panel">
+            <h2>Chat modes tried</h2>
+            <div class="table-wrap"><table><thead><tr><th>Mode</th><th>Tabs</th></tr></thead><tbody id="numbers-modes-body"></tbody></table></div>
+          </section>
+        </div>
+        <p id="numbers-status" class="status"></p>
+      </div>
     </div>
   </main>
   <script src="app.js"></script>
@@ -385,7 +418,7 @@ PAGE_HTML = r"""<!doctype html>
 PAGE_JS = r"""(function () {
   "use strict";
 
-  var VIEWS = ["knowledge", "visitors", "questions", "usage", "password", "access"];
+  var VIEWS = ["knowledge", "visitors", "questions", "usage", "numbers", "password", "access"];
   var VISIT_LIMIT = 25;
   var PROVIDER_COLORS = ["#6ea8fe", "#f5b53b", "#3ddc97", "#c084fc", "#ff8a8a"];
   var OUTCOMES = {
@@ -490,6 +523,7 @@ PAGE_JS = r"""(function () {
     if (active === "visitors") loadVisits();
     if (active === "questions") loadQuestions();
     if (active === "usage") loadUsage();
+    if (active === "numbers") loadNumbers();
     if (active === "access") loadAccess();
   }
 
@@ -870,6 +904,70 @@ PAGE_JS = r"""(function () {
     });
   }
 
+  // ----- numbers -----
+  var numbersData = null;
+  var numbersGroup = "visitors";
+
+  function loadNumbers() {
+    setStatus($("numbers-status"), "Loading...");
+    return call("GET", "api/visits").then(function (data) {
+      numbersData = data;
+      renderNumbers();
+      setStatus($("numbers-status"), "");
+    }).catch(function (err) {
+      if (!expired(err)) setStatus($("numbers-status"), err.message, "error");
+    });
+  }
+
+  function fmtDuration(seconds) {
+    var m = Math.floor(seconds / 60);
+    var s = seconds % 60;
+    return m + "m " + (s < 10 ? "0" : "") + s + "s";
+  }
+
+  function renderNumbers() {
+    var d = numbersData[numbersGroup];
+    var mine = numbersGroup === "mine";
+    setCards("numbers-stats", [
+      ["Total", fmtNum(d.total), mine ? "my own visits" : "one per browser per day"],
+      ["Today", fmtNum(d.today), "UTC day"],
+      ["Last 7 days", fmtNum(d.last_7_days), ""],
+      ["Average time", d.timed ? fmtDuration(d.average_seconds) : "no data", d.timed ? fmtNum(d.timed) + (d.timed === 1 ? " tab" : " tabs") + " with time" : ""]
+    ]);
+    fillNumbers("numbers-sources-body", d.sources);
+    fillNumbers("numbers-devices-body", d.devices);
+    fillNumbers("numbers-countries-body", d.countries);
+    fillNumbers("numbers-modes-body", d.modes);
+  }
+
+  function fillNumbers(id, rows) {
+    var body = $(id);
+    body.textContent = "";
+    if (!rows.length) {
+      var tr0 = el("tr");
+      var empty = el("td", "empty", "Nothing yet.");
+      empty.colSpan = 2;
+      tr0.appendChild(empty);
+      body.appendChild(tr0);
+      return;
+    }
+    rows.forEach(function (r) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, r.name));
+      tr.appendChild(el("td", null, fmtNum(r.count)));
+      body.appendChild(tr);
+    });
+  }
+
+  function setNumbersGroup(group) {
+    numbersGroup = group;
+    $("numbers-visitors").setAttribute("aria-pressed", String(group === "visitors"));
+    $("numbers-mine").setAttribute("aria-pressed", String(group === "mine"));
+    $("numbers-visitors").className = group === "visitors" ? "" : "ghost";
+    $("numbers-mine").className = group === "mine" ? "" : "ghost";
+    if (numbersData) renderNumbers();
+  }
+
   // ----- usage -----
 
   function loadUsage() {
@@ -1169,6 +1267,8 @@ PAGE_JS = r"""(function () {
   $("visits-next").addEventListener("click", function () { visitOffset += VISIT_LIMIT; loadVisits(); });
   $("questions-days").addEventListener("change", loadQuestions);
   $("usage-days").addEventListener("change", loadUsage);
+  $("numbers-visitors").addEventListener("click", function () { setNumbersGroup("visitors"); });
+  $("numbers-mine").addEventListener("click", function () { setNumbersGroup("mine"); });
   window.addEventListener("hashchange", function () {
     if (!$("editor-view").classList.contains("hidden")) showView();
   });

@@ -39,3 +39,20 @@ def send_lead_alert(visitor: dict) -> None:
         r.raise_for_status()
     except Exception:
         logger.exception("Telegram lead alert failed")
+
+
+def send_visit_digest(text: str) -> None:
+    # Separate bot and chat from the lead alerts, so visit counts never mix with leads.
+    token = os.environ.get("VISIT_ALERT_BOT_TOKEN")
+    chat_id = os.environ.get("VISIT_ALERT_CHAT_ID")
+    if not token or not chat_id:
+        return
+    try:
+        r = httpx.post(
+            TELEGRAM_URL.format(token=token),
+            json={"chat_id": chat_id, "text": text},
+            timeout=10,
+        )
+        r.raise_for_status()
+    except Exception:
+        logger.exception("Telegram visit digest failed")
