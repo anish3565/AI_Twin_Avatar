@@ -456,6 +456,12 @@ async def metrics(days: int = Query(default=30, ge=1, le=365)) -> dict:
     }
 
 
+@router.get("/api/visits", dependencies=[Depends(require_admin)])
+async def visits_summary() -> dict:
+    # The owner's numbers: visitors, and my own visits listed separately. Neither is in the other's totals.
+    return {"visitors": db.visit_summary(False), "mine": db.visit_summary(True)}
+
+
 @router.get("/api/usage", dependencies=[Depends(require_admin)])
 async def usage(days: int = Query(default=30, ge=1, le=365)) -> dict:
     daily = db.usage_daily(days)

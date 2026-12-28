@@ -214,12 +214,14 @@ class VisitIn(BaseModel):
     seconds: int = Field(default=0, ge=0, le=14400)
     modes: list[Literal["text", "voice", "avatar"]] = Field(default_factory=list, max_length=3)
     source: str = Field(default="", max_length=200)
+    mine: bool = False
 
 
 @app.post("/visit", status_code=204)
 def record_visit(body: VisitIn, request: Request, background: BackgroundTasks) -> Response:
     user_agent = request.headers.get("user-agent", "")
-    if visits.is_bot(user_agent):
+    # Dropped requests get the same 204 as counted ones, so a bot cannot tell it was dropped.
+    if visits.is_bot(user_agent) or not visits.from_our_site(request.headers.get("origin", "")):
         return Response(status_code=204)
     if not visit_limiter.allow(client_key(request)):
         raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
@@ -229,13 +231,14 @@ def record_visit(body: VisitIn, request: Request, background: BackgroundTasks) -
     country = visits.country_of(request.headers.get("x-vercel-ip-country", ""))
     device = visits.device_of(user_agent)
     if body.kind == "visit":
-        background.add_task(db.safe, db.record_visit, country, device, source)
-        background.add_task(db.safe, visits.send_yesterday_digest)
+        background.add_task(db.safe, db.record_visit, country, device, source, body.mine)
+        if not body.mine:
+            background.add_task(db.safe, visits.send_yesterday_digest)
         return Response(status_code=204)
     if not visits.valid_visit_id(body.visit_id):
         raise HTTPException(status_code=400, detail="Invalid visit id.")
     background.add_task(
-        db.safe, db.record_visit_time, body.visit_id, body.seconds, body.modes, country, device, source
+        db.safe, db.record_visit_time, body.visit_id, body.seconds, body.modes, country, device, source, body.mine
     )
     return Response(status_code=204)
 

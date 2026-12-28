@@ -1,14 +1,15 @@
 """Anonymous visit counts for the public site: what is kept, and what is dropped."""
 
+import os
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from . import db, notify
 
-# User agents of crawlers, previews, uptime checks and command-line tools. Their visits are not counted.
-BOT_PATTERN = re.compile(
-    r"bot|crawl|spider|slurp|headless|curl|wget|httpx|python-requests|preview|monitor|uptime|lighthouse|pingdom|facebookexternalhit",
-    re.IGNORECASE,
+# Known bot and script names. "cubot" is a phone brand and is removed before the check.
+BOT_NAMES = (
+    "bot", "crawl", "spider", "headless", "lighthouse", "curl", "wget", "python", "facebookexternalhit",
+    "httpx", "pingdom", "uptime",
 )
 COUNTRY_PATTERN = re.compile(r"^[A-Z]{2}$")
 HOST_PATTERN = re.compile(r"^[a-z0-9.-]{1,200}$", re.IGNORECASE)
@@ -16,7 +17,16 @@ UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 
 
 def is_bot(user_agent: str) -> bool:
-    return not user_agent or bool(BOT_PATTERN.search(user_agent))
+    if not user_agent:
+        return True
+    agent = user_agent.lower().replace("cubot", "")
+    return any(name in agent for name in BOT_NAMES)
+
+
+def from_our_site(origin: str) -> bool:
+    """True only when the request comes from the site's own address (ALLOWED_ORIGINS)."""
+    allowed = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
+    return bool(origin) and origin.rstrip("/") in allowed
 
 
 def device_of(user_agent: str) -> str:
@@ -64,7 +74,7 @@ def _tally(counts: list[tuple[str, int]]) -> str:
 
 def send_yesterday_digest() -> None:
     """Sends yesterday's digest once, on the first counted visit of today (UTC)."""
-    day = (datetime.now(timezone.utc) - timedelta(days=1)).date()
+    day = (datetime.now(UTC) - timedelta(days=1)).date()
     if not db.claim_digest_day(day):
         return
     stats = db.digest_for(day)

@@ -1,12 +1,15 @@
 from datetime import date
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app import db, main, notify, visits
 from app.ratelimit import RateLimiter
+from fastapi.testclient import TestClient
 
+SITE = "https://twin.example"
 HUMAN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+PHONE = "Mozilla/5.0 (Linux; Android 14; CUBOT P30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+IN_APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 300.0.0.0"
+FB_APP = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 [FBAN/FBIOS;FBAV/440.0]"
 TAB_ID = "11111111-2222-4333-8444-555555555555"
 
 
@@ -28,6 +31,7 @@ class FakeConn:
         self.recent = recent
         self.updated = updated
         self.sql: list[str] = []
+        self.params: list[tuple] = []
 
     def __enter__(self):
         return self
@@ -37,6 +41,7 @@ class FakeConn:
 
     def execute(self, sql, params=()):
         self.sql.append(" ".join(sql.split()))
+        self.params.append(tuple(params))
         if "returning id" in sql:
             return FakeCursor((TAB_ID,) if self.updated else None)
         if "count(*)" in sql:
@@ -49,6 +54,7 @@ class FakeConn:
 
 @pytest.fixture(autouse=True)
 def limits(monkeypatch):
+    monkeypatch.setenv("ALLOWED_ORIGINS", SITE)
     monkeypatch.setattr(main, "visit_limiter", RateLimiter(limit=1000, window_seconds=300))
 
 
@@ -64,17 +70,38 @@ def recorded(monkeypatch):
 
 @pytest.fixture
 def client():
-    return TestClient(main.app)
+    return TestClient(main.app, headers={"origin": SITE})
 
 
-# Helpers used by the endpoint.
+# Bots and devices.
 
-def test_bots_and_empty_user_agents_are_skipped():
-    assert visits.is_bot("")
-    assert visits.is_bot("Googlebot/2.1 (+http://www.google.com/bot.html)")
-    assert visits.is_bot("curl/8.4.0")
-    assert visits.is_bot("Mozilla/5.0 (compatible; facebookexternalhit/1.1)")
-    assert not visits.is_bot(HUMAN)
+@pytest.mark.parametrize(
+    "agent",
+    [
+        "",
+        "Googlebot/2.1 (+http://www.google.com/bot.html)",
+        "curl/8.4.0",
+        "Wget/1.21",
+        "python-requests/2.31",
+        "Python-urllib/3.11",
+        "Mozilla/5.0 (compatible; facebookexternalhit/1.1)",
+        "Mozilla/5.0 HeadlessChrome/120.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Windows NT 10.0) Chrome/120 Lighthouse",
+        "Mozilla/5.0 (compatible; Bingbot/2.0)",
+    ],
+)
+def test_bots_and_scripts_are_dropped(agent):
+    assert visits.is_bot(agent)
+
+
+@pytest.mark.parametrize("agent", [HUMAN, PHONE, IN_APP, FB_APP])
+def test_real_phones_and_in_app_browsers_are_counted(agent):
+    assert not visits.is_bot(agent)
+
+
+def test_cubot_phone_is_not_a_bot_name_match():
+    assert "bot" in PHONE.lower()  # the name contains "bot" but it is a phone
+    assert not visits.is_bot(PHONE)
 
 
 def test_device_is_coarse():
@@ -103,6 +130,15 @@ def test_visit_id_must_be_a_uuid():
     assert not visits.valid_visit_id(None)
 
 
+def test_origin_must_be_the_site(monkeypatch):
+    assert visits.from_our_site(SITE)
+    assert visits.from_our_site(SITE + "/")
+    assert not visits.from_our_site("https://elsewhere.example")
+    assert not visits.from_our_site("")
+    monkeypatch.setenv("ALLOWED_ORIGINS", "")
+    assert not visits.from_our_site(SITE)
+
+
 # The endpoint.
 
 def test_human_visit_is_recorded_with_country_device_and_source(client, recorded):
@@ -112,7 +148,18 @@ def test_human_visit_is_recorded_with_country_device_and_source(client, recorded
         headers={"user-agent": HUMAN, "x-vercel-ip-country": "IN"},
     )
     assert r.status_code == 204
-    assert recorded["visits"] == [("IN", "desktop", "linkedin.com")]
+    assert recorded["visits"] == [("IN", "desktop", "linkedin.com", False)]
+
+
+def test_dropped_and_counted_requests_get_the_same_answer(client, recorded):
+    counted = client.post("/visit", json={"kind": "visit"}, headers={"user-agent": HUMAN})
+    bot = client.post("/visit", json={"kind": "visit"}, headers={"user-agent": "Googlebot/2.1"})
+    wrong_site = TestClient(main.app).post(
+        "/visit", json={"kind": "visit"}, headers={"user-agent": HUMAN, "origin": "https://elsewhere.example"}
+    )
+    assert (counted.status_code, bot.status_code, wrong_site.status_code) == (204, 204, 204)
+    assert counted.content == bot.content == wrong_site.content == b""
+    assert recorded["visits"] == [("", "desktop", "", False)]  # only the real one counted
 
 
 def test_bot_visit_is_not_recorded(client, recorded):
@@ -128,13 +175,28 @@ def test_time_report_is_recorded_with_modes(client, recorded):
         headers={"user-agent": HUMAN, "x-vercel-ip-country": "US"},
     )
     assert r.status_code == 204
-    assert recorded["times"] == [(TAB_ID, 95, ["text", "voice"], "US", "desktop", "")]
+    assert recorded["times"] == [(TAB_ID, 95, ["text", "voice"], "US", "desktop", "", False)]
 
 
 def test_time_report_needs_a_valid_visit_id(client, recorded):
     r = client.post("/visit", json={"kind": "time", "visit_id": "bad", "seconds": 5}, headers={"user-agent": HUMAN})
     assert r.status_code == 400
     assert recorded["times"] == []
+
+
+def test_my_own_visits_are_stored_apart(client, recorded, monkeypatch):
+    sent = []
+    monkeypatch.setattr(db, "claim_digest_day", lambda day: True)
+    monkeypatch.setattr(notify, "send_visit_digest", sent.append)
+    client.post("/visit", json={"kind": "visit", "mine": True}, headers={"user-agent": HUMAN})
+    client.post(
+        "/visit",
+        json={"kind": "time", "visit_id": TAB_ID, "seconds": 40, "modes": ["avatar"], "mine": True},
+        headers={"user-agent": HUMAN},
+    )
+    assert recorded["visits"] == [("", "desktop", "", True)]
+    assert recorded["times"][0][-1] is True
+    assert sent == []  # my visit does not trigger the digest
 
 
 def test_invalid_source_is_rejected(client, recorded):
@@ -213,11 +275,12 @@ def test_visit_is_not_stored_once_the_hourly_cap_is_reached(monkeypatch):
     assert not conn.wrote("twin_page_visits")
 
 
-def test_visit_is_stored_under_the_cap(monkeypatch):
+def test_visit_is_stored_under_the_cap_with_the_mine_flag(monkeypatch):
     conn = FakeConn(recent=5)
     monkeypatch.setattr(db, "_connect", lambda: conn)
-    db.record_visit("IN", "desktop", "linkedin.com")
+    db.record_visit("IN", "desktop", "linkedin.com", True)
     assert conn.wrote("twin_page_visits")
+    assert conn.params[-1] == ("IN", "desktop", "linkedin.com", True)
 
 
 def test_time_only_goes_up_for_an_existing_tab(monkeypatch):
@@ -231,21 +294,43 @@ def test_time_only_goes_up_for_an_existing_tab(monkeypatch):
 def test_new_tab_time_is_stored_under_the_cap(monkeypatch):
     conn = FakeConn(updated=False, recent=0)
     monkeypatch.setattr(db, "_connect", lambda: conn)
-    db.record_visit_time(TAB_ID, 30, ["text"], "IN", "desktop", "")
+    db.record_visit_time(TAB_ID, 30, ["text"], "IN", "desktop", "", False)
     assert conn.wrote("twin_visit_times")
 
 
 def test_digest_is_claimed_once_per_day(monkeypatch):
     class ClaimConn(FakeConn):
+        def __init__(self, first):
+            super().__init__()
+            self.first = first
+
         def execute(self, sql, params=()):
             self.sql.append(" ".join(sql.split()))
             return FakeCursor((date(2026, 12, 26),) if self.first else None)
 
-    first = ClaimConn()
-    first.first = True
-    monkeypatch.setattr(db, "_connect", lambda: first)
+    monkeypatch.setattr(db, "_connect", lambda: ClaimConn(first=True))
     assert db.claim_digest_day(date(2026, 12, 26)) is True
-    second = ClaimConn()
-    second.first = False
-    monkeypatch.setattr(db, "_connect", lambda: second)
+    monkeypatch.setattr(db, "_connect", lambda: ClaimConn(first=False))
     assert db.claim_digest_day(date(2026, 12, 26)) is False
+
+
+def test_owner_numbers_are_split_by_the_mine_flag(monkeypatch):
+    conn = FakeConn()
+
+    def execute(sql, params=()):
+        conn.sql.append(" ".join(sql.split()))
+        conn.params.append(tuple(params))
+        if "avg(seconds)" in sql:
+            return FakeCursor((2, 130.4))
+        if "interval '7 days'" in sql:
+            return FakeCursor((4,))
+        if "(now() at time zone 'UTC')::date" in sql:
+            return FakeCursor((1,))
+        return FakeCursor((7,))
+
+    conn.execute = execute
+    monkeypatch.setattr(db, "_connect", lambda: conn)
+    result = db.visit_summary(True)
+    assert (result["total"], result["today"], result["last_7_days"]) == (7, 1, 4)
+    assert result["timed"] == 2 and result["average_seconds"] == 130
+    assert all(p == (True,) for p in conn.params), "every query is filtered to one group"

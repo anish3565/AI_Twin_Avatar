@@ -500,7 +500,7 @@ def safe(fn, *args, **kwargs) -> None:
 VISIT_HOURLY_CAP = 200
 
 
-def record_visit(country: str, device: str, source: str) -> None:
+def record_visit(country: str, device: str, source: str, mine: bool = False) -> None:
     with _connect() as conn:
         recent = conn.execute(
             "select count(*) from twin_page_visits where created_at > now() - interval '1 hour'"
@@ -508,12 +508,14 @@ def record_visit(country: str, device: str, source: str) -> None:
         if recent >= VISIT_HOURLY_CAP:
             return
         conn.execute(
-            "insert into twin_page_visits (country, device, source) values (%s, %s, %s)",
-            (country, device, source),
+            "insert into twin_page_visits (country, device, source, mine) values (%s, %s, %s, %s)",
+            (country, device, source, mine),
         )
 
 
-def record_visit_time(visit_id: str, seconds: int, modes: list[str], country: str, device: str, source: str) -> None:
+def record_visit_time(
+    visit_id: str, seconds: int, modes: list[str], country: str, device: str, source: str, mine: bool = False
+) -> None:
     with _connect() as conn:
         # A tab's time only goes up, and its modes are replaced with the latest list.
         updated = conn.execute(
@@ -534,11 +536,11 @@ def record_visit_time(visit_id: str, seconds: int, modes: list[str], country: st
             return
         conn.execute(
             """
-            insert into twin_visit_times (id, seconds, modes, country, device, source)
-            values (%s, %s, %s, %s, %s, %s)
+            insert into twin_visit_times (id, seconds, modes, country, device, source, mine)
+            values (%s, %s, %s, %s, %s, %s, %s)
             on conflict (id) do nothing
             """,
-            (visit_id, seconds, modes, country, device, source),
+            (visit_id, seconds, modes, country, device, source, mine),
         )
 
 
@@ -554,13 +556,13 @@ def claim_digest_day(day) -> bool:
 def digest_for(day) -> dict:
     with _connect() as conn:
         visits = conn.execute(
-            "select count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s",
+            "select count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s and not mine",
             (day,),
         ).fetchone()[0]
         timed, average = conn.execute(
             """
             select count(*), coalesce(avg(seconds), 0)
-            from twin_visit_times where (created_at at time zone 'UTC')::date = %s and seconds > 0
+            from twin_visit_times where (created_at at time zone 'UTC')::date = %s and seconds > 0 and not mine
             """,
             (day,),
         ).fetchone()
@@ -569,22 +571,59 @@ def digest_for(day) -> dict:
             return [(name, count) for name, count in conn.execute(sql, (day,)).fetchall()]
 
         devices = top(
-            "select device, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s "
+            "select device, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s and not mine "
             "group by device order by count(*) desc limit 5"
         )
         countries = top(
-            "select country, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s "
+            "select country, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s and not mine "
             "group by country order by count(*) desc limit 5"
         )
         sources = top(
-            "select source, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s "
+            "select source, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s and not mine "
             "group by source order by count(*) desc limit 5"
         )
         modes = top(
             "select mode, count(*) from twin_visit_times, unnest(modes) as mode "
-            "where (created_at at time zone 'UTC')::date = %s group by mode order by count(*) desc limit 5"
+            "where (created_at at time zone 'UTC')::date = %s and not mine group by mode order by count(*) desc limit 5"
         )
     return {
         "visits": visits, "timed": timed, "average_seconds": float(average),
         "devices": devices, "countries": countries, "sources": sources, "modes": modes,
     }
+
+
+def visit_summary(mine: bool) -> dict:
+    """Totals for the owner's numbers page: all visits from one group, either visitors or my own visits."""
+    with _connect() as conn:
+        total = conn.execute("select count(*) from twin_page_visits where mine = %s", (mine,)).fetchone()[0]
+        today = conn.execute(
+            "select count(*) from twin_page_visits where mine = %s "
+            "and (created_at at time zone 'UTC')::date = (now() at time zone 'UTC')::date",
+            (mine,),
+        ).fetchone()[0]
+        week = conn.execute(
+            "select count(*) from twin_page_visits where mine = %s and created_at > now() - interval '7 days'",
+            (mine,),
+        ).fetchone()[0]
+        timed, average = conn.execute(
+            "select count(*), coalesce(avg(seconds), 0) from twin_visit_times where mine = %s and seconds > 0",
+            (mine,),
+        ).fetchone()
+
+        def top(sql: str) -> list[dict]:
+            return [{"name": name or "Unknown", "count": count} for name, count in conn.execute(sql, (mine,)).fetchall()]
+
+        return {
+            "total": total,
+            "today": today,
+            "last_7_days": week,
+            "timed": timed,
+            "average_seconds": round(float(average)),
+            "devices": top("select device, count(*) from twin_page_visits where mine = %s group by device order by count(*) desc limit 10"),
+            "countries": top("select country, count(*) from twin_page_visits where mine = %s group by country order by count(*) desc limit 10"),
+            "sources": top("select source, count(*) from twin_page_visits where mine = %s group by source order by count(*) desc limit 10"),
+            "modes": top(
+                "select mode, count(*) from twin_visit_times, unnest(modes) as mode "
+                "where mine = %s group by mode order by count(*) desc limit 10"
+            ),
+        }

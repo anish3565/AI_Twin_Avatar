@@ -5,6 +5,7 @@ create table if not exists public.twin_page_visits (
   country text check (char_length(country) <= 2),
   device text check (char_length(device) <= 20),
   source text check (char_length(source) <= 200),
+  mine boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -16,6 +17,7 @@ create table if not exists public.twin_visit_times (
   country text check (char_length(country) <= 2),
   device text check (char_length(device) <= 20),
   source text check (char_length(source) <= 200),
+  mine boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -24,6 +26,9 @@ create table if not exists public.twin_visit_digests (
   day date primary key,
   sent_at timestamptz not null default now()
 );
+
+create index if not exists twin_page_visits_created_idx on public.twin_page_visits (created_at);
+create index if not exists twin_visit_times_created_idx on public.twin_visit_times (created_at);
 
 alter table public.twin_page_visits enable row level security;
 alter table public.twin_visit_times enable row level security;
