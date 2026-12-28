@@ -627,3 +627,9 @@ def visit_summary(mine: bool) -> dict:
                 "where mine = %s group by mode order by count(*) desc limit 10"
             ),
         }
+
+
+def ping() -> None:
+    """Run one trivial query. Used by the health check; reads no tables."""
+    with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=5) as conn:
+        conn.execute("select 1")

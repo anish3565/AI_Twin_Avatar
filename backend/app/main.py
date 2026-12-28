@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.background import BackgroundTask
 
-from . import admin, db, llm, visits
+from . import admin, db, health, llm, visits
 from .guard import (
     BLOCKED_REPLY,
     MAX_MESSAGE_CHARS,
@@ -180,6 +180,18 @@ class ChatOut(BaseModel):
     message_id: str
     reply: str
     outcome: str
+
+
+@app.get("/health")
+def health_backend() -> JSONResponse:
+    return JSONResponse({"status": "ok"}, status_code=200)
+
+
+@app.get("/health/db")
+async def health_db() -> JSONResponse:
+    if await health.database_ok():
+        return JSONResponse({"status": "ok"}, status_code=200)
+    return JSONResponse({"status": "down"}, status_code=503)
 
 
 @app.post("/session", response_model=SessionOut)
