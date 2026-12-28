@@ -81,7 +81,6 @@ const SPOKEN_FORMS = [
   ["AI/ML and MLOps engineer", "artificial intelligence, machine learning and MLOps engineer"],
   ["AI/ML", "artificial intelligence and machine learning"],
   ["GenAI", "generative AI"],
-  ["CGPA", "C G P A"],
   ["AWS", "A W S"],
   ["EKS", "E K S"],
   ["NLP", "N L P"],

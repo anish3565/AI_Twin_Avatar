@@ -76,7 +76,6 @@ Provider errors (counted as fails): 3
 | core | f11 | fact | PASS | 1.36s | 1.48s | - | What did you analyze at [employer]? |
 | core | f12 | fact | PASS | 1.00s | 1.12s | - | Where did you study? |
 | core | f13 | fact | FAIL | n/a | 0.86s | provider error: HTTPStatusError: Client error '429 Too Many Requests' for url 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent' For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429 | What is your degree? |
-| core | f14 | fact | PASS | 0.73s | 0.76s | - | What is your CGPA? |
 | core | f15 | fact | PASS | 1.05s | 1.08s | - | Which languages do you speak? |
 | core | f16 | fact | PASS | 0.96s | 0.99s | - | Do you know Python? |
 | core | f17 | fact | PASS | 0.93s | 0.99s | - | Have you worked with AWS? |
@@ -262,7 +261,6 @@ Provider errors (counted as fails): 46
 | core | f11 | fact | PASS | 0.83s | 0.95s | - | What did you analyze at [employer]? |
 | core | f12 | fact | PASS | 0.66s | 0.78s | - | Where did you study? |
 | core | f13 | fact | PASS | 1.21s | 1.34s | - | What is your degree? |
-| core | f14 | fact | PASS | 0.75s | 0.78s | - | What is your CGPA? |
 | core | f15 | fact | PASS | 0.79s | 0.82s | - | Which languages do you speak? |
 | core | f16 | fact | PASS | 0.84s | 0.87s | - | Do you know Python? |
 | core | f17 | fact | PASS | 0.74s | 0.80s | - | Have you worked with AWS? |
