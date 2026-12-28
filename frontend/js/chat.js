@@ -863,6 +863,7 @@ function startChat(mode) {
 function applyMode(mode) {
   stopSpeaking();
   currentMode = mode;
+  if (window.twinVisit) window.twinVisit.mode(mode);
   // Avatar and voice are voice modes: the mic and the stage layout.
   const avatarMode = mode === "avatar";
   voiceMode = mode !== "text";

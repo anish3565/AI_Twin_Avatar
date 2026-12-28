@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.background import BackgroundTask
 
-from . import admin, db, llm
+from . import admin, db, llm, visits
 from .guard import (
     BLOCKED_REPLY,
     MAX_MESSAGE_CHARS,
@@ -44,6 +44,7 @@ SECURITY_HEADERS = {
 }
 session_limiter = RateLimiter(limit=10, window_seconds=300)
 chat_limiter = RateLimiter(limit=20, window_seconds=300)
+visit_limiter = RateLimiter(limit=30, window_seconds=300)
 
 app = FastAPI(title="Twin API", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
@@ -203,6 +204,40 @@ def save_visitor(body: VisitorIn, request: Request, background: BackgroundTasks)
         raise HTTPException(status_code=503, detail="Could not save your details. Please try again.")
     background.add_task(send_lead_alert, visitor)
     return VisitorOut(saved=True)
+
+
+class VisitIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["visit", "time"]
+    visit_id: str | None = Field(default=None, max_length=36)
+    seconds: int = Field(default=0, ge=0, le=14400)
+    modes: list[Literal["text", "voice", "avatar"]] = Field(default_factory=list, max_length=3)
+    source: str = Field(default="", max_length=200)
+
+
+@app.post("/visit", status_code=204)
+def record_visit(body: VisitIn, request: Request, background: BackgroundTasks) -> Response:
+    user_agent = request.headers.get("user-agent", "")
+    if visits.is_bot(user_agent):
+        return Response(status_code=204)
+    if not visit_limiter.allow(client_key(request)):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+    source = visits.source_of(body.source)
+    if source is None:
+        raise HTTPException(status_code=400, detail="Invalid source.")
+    country = visits.country_of(request.headers.get("x-vercel-ip-country", ""))
+    device = visits.device_of(user_agent)
+    if body.kind == "visit":
+        background.add_task(db.safe, db.record_visit, country, device, source)
+        background.add_task(db.safe, visits.send_yesterday_digest)
+        return Response(status_code=204)
+    if not visits.valid_visit_id(body.visit_id):
+        raise HTTPException(status_code=400, detail="Invalid visit id.")
+    background.add_task(
+        db.safe, db.record_visit_time, body.visit_id, body.seconds, body.modes, country, device, source
+    )
+    return Response(status_code=204)
 
 
 @app.post("/chat", response_model=ChatOut)

@@ -495,3 +495,96 @@ def safe(fn, *args, **kwargs) -> None:
         fn(*args, **kwargs)
     except Exception:
         log.exception("background write failed: %s", fn.__name__)
+
+
+VISIT_HOURLY_CAP = 200
+
+
+def record_visit(country: str, device: str, source: str) -> None:
+    with _connect() as conn:
+        recent = conn.execute(
+            "select count(*) from twin_page_visits where created_at > now() - interval '1 hour'"
+        ).fetchone()[0]
+        if recent >= VISIT_HOURLY_CAP:
+            return
+        conn.execute(
+            "insert into twin_page_visits (country, device, source) values (%s, %s, %s)",
+            (country, device, source),
+        )
+
+
+def record_visit_time(visit_id: str, seconds: int, modes: list[str], country: str, device: str, source: str) -> None:
+    with _connect() as conn:
+        # A tab's time only goes up, and its modes are replaced with the latest list.
+        updated = conn.execute(
+            """
+            update twin_visit_times
+            set seconds = greatest(seconds, %s), modes = %s
+            where id = %s and created_at > now() - interval '1 day'
+            returning id
+            """,
+            (seconds, modes, visit_id),
+        ).fetchone()
+        if updated:
+            return
+        recent = conn.execute(
+            "select count(*) from twin_visit_times where created_at > now() - interval '1 hour'"
+        ).fetchone()[0]
+        if recent >= VISIT_HOURLY_CAP:
+            return
+        conn.execute(
+            """
+            insert into twin_visit_times (id, seconds, modes, country, device, source)
+            values (%s, %s, %s, %s, %s, %s)
+            on conflict (id) do nothing
+            """,
+            (visit_id, seconds, modes, country, device, source),
+        )
+
+
+def claim_digest_day(day) -> bool:
+    with _connect() as conn:
+        row = conn.execute(
+            "insert into twin_visit_digests (day) values (%s) on conflict do nothing returning day",
+            (day,),
+        ).fetchone()
+    return row is not None
+
+
+def digest_for(day) -> dict:
+    with _connect() as conn:
+        visits = conn.execute(
+            "select count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s",
+            (day,),
+        ).fetchone()[0]
+        timed, average = conn.execute(
+            """
+            select count(*), coalesce(avg(seconds), 0)
+            from twin_visit_times where (created_at at time zone 'UTC')::date = %s and seconds > 0
+            """,
+            (day,),
+        ).fetchone()
+
+        def top(sql: str) -> list[tuple[str, int]]:
+            return [(name, count) for name, count in conn.execute(sql, (day,)).fetchall()]
+
+        devices = top(
+            "select device, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s "
+            "group by device order by count(*) desc limit 5"
+        )
+        countries = top(
+            "select country, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s "
+            "group by country order by count(*) desc limit 5"
+        )
+        sources = top(
+            "select source, count(*) from twin_page_visits where (created_at at time zone 'UTC')::date = %s "
+            "group by source order by count(*) desc limit 5"
+        )
+        modes = top(
+            "select mode, count(*) from twin_visit_times, unnest(modes) as mode "
+            "where (created_at at time zone 'UTC')::date = %s group by mode order by count(*) desc limit 5"
+        )
+    return {
+        "visits": visits, "timed": timed, "average_seconds": float(average),
+        "devices": devices, "countries": countries, "sources": sources, "modes": modes,
+    }
