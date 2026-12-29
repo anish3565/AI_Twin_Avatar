@@ -423,7 +423,10 @@ def outcome_totals(days: int) -> dict:
                    count(*) filter (where outcome = 'refused'),
                    count(*) filter (where outcome = 'error'),
                    count(*) filter (where fallback_used),
-                   round(avg(total_ms))
+                   round(avg(total_ms)),
+                   round(avg(total_ms) filter (where outcome = 'answered')),
+                   round((percentile_cont(0.5) within group (order by total_ms))
+                         filter (where outcome = 'answered'))
             from messages where created_at > now() - make_interval(days => %s)
             """,
             (days,),
@@ -439,6 +442,8 @@ def outcome_totals(days: int) -> dict:
     return {
         "questions": counts[0], "answered": counts[1], "unknown": counts[2], "refused": counts[3],
         "errors": counts[4], "fallbacks": counts[5], "avg_ms": int(counts[6]) if counts[6] is not None else None,
+        "answered_avg_ms": int(counts[7]) if counts[7] is not None else None,
+        "answered_median_ms": int(counts[8]) if counts[8] is not None else None,
         "visits": visits[0], "identified_visits": visits[1], "open_unknown_questions": open_unknown,
     }
 
