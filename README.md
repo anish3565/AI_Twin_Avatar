@@ -51,6 +51,18 @@ The project is hosted on Vercel, and its knowledge is stored in a Postgres datab
 - The voice that reads answers aloud is whichever voice the visitor's browser provides.
 - The twin remembers only the last few exchanges, so very long conversations may lose early context. The full conversation is still kept on screen.
 
+## Tests
+
+Run these from the repository root:
+
+```
+pip install -r requirements.txt
+python -m pytest backend/tests
+node --test tests/js/visit.test.js
+```
+
+At the time of writing there are 184 backend tests (pytest) and 13 JavaScript tests, all passing. Counts change as tests are added, so trust the test output over this line.
+
 ## License
 
 See [LICENSE](LICENSE).
