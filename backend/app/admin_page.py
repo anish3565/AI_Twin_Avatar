@@ -870,6 +870,7 @@ PAGE_JS = r"""(function () {
       ["Answered", pct(t.answered, t.questions) + "%", fmtNum(t.answered) + " answered"],
       ["Not answered", fmtNum(notAnswered), fmtNum(t.unknown) + " unknown, " + fmtNum(t.refused) + " blocked, " + fmtNum(t.errors) + " errors"],
       ["Avg response, answered", fmtMs(t.answered_avg_ms), "median " + fmtMs(t.answered_median_ms) + ", answered questions only"],
+      ["First words, answered", fmtMs(t.answered_first_byte_ms), "time until the first part of the reply left the server"],
       ["Unresolved unknowns", fmtNum(t.open_unknown_questions), "questions the bot could not answer"]
     ]);
 
