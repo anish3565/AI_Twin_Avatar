@@ -869,7 +869,7 @@ PAGE_JS = r"""(function () {
       ["Questions asked", fmtNum(t.questions), "in the last " + data.days + " days"],
       ["Answered", pct(t.answered, t.questions) + "%", fmtNum(t.answered) + " answered"],
       ["Not answered", fmtNum(notAnswered), fmtNum(t.unknown) + " unknown, " + fmtNum(t.refused) + " blocked, " + fmtNum(t.errors) + " errors"],
-      ["Avg response", fmtMs(t.avg_ms), "from question to end of reply"],
+      ["Avg response, answered", fmtMs(t.answered_avg_ms), "median " + fmtMs(t.answered_median_ms) + ", answered questions only"],
       ["Unresolved unknowns", fmtNum(t.open_unknown_questions), "questions the bot could not answer"]
     ]);
 
