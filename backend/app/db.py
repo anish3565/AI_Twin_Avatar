@@ -57,18 +57,19 @@ def save_message(
     fallback_used: bool,
     error_type: str | None,
     mode: str | None = None,
+    ttft_ms: int | None = None,
 ) -> None:
     with _connect() as conn:
         conn.execute(
             """
             insert into messages (
                 id, session_id, question, reply, outcome, provider, model,
-                prompt_tokens, completion_tokens, total_ms, fallback_used, error_type, mode
-            ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                prompt_tokens, completion_tokens, total_ms, fallback_used, error_type, mode, ttft_ms
+            ) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 message_id, session_id, question, reply, outcome, provider, model,
-                prompt_tokens, completion_tokens, total_ms, fallback_used, error_type, mode,
+                prompt_tokens, completion_tokens, total_ms, fallback_used, error_type, mode, ttft_ms,
             ),
         )
         if outcome == "unknown":
@@ -426,7 +427,8 @@ def outcome_totals(days: int) -> dict:
                    round(avg(total_ms)),
                    round(avg(total_ms) filter (where outcome = 'answered')),
                    round((percentile_cont(0.5) within group (order by total_ms))
-                         filter (where outcome = 'answered'))
+                         filter (where outcome = 'answered')),
+                   round(avg(ttft_ms) filter (where outcome = 'answered'))
             from messages where created_at > now() - make_interval(days => %s)
             """,
             (days,),
@@ -444,6 +446,7 @@ def outcome_totals(days: int) -> dict:
         "errors": counts[4], "fallbacks": counts[5], "avg_ms": int(counts[6]) if counts[6] is not None else None,
         "answered_avg_ms": int(counts[7]) if counts[7] is not None else None,
         "answered_median_ms": int(counts[8]) if counts[8] is not None else None,
+        "answered_first_byte_ms": int(counts[9]) if counts[9] is not None else None,
         "visits": visits[0], "identified_visits": visits[1], "open_unknown_questions": open_unknown,
     }
 

@@ -441,6 +441,14 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
     })
 
 
+async def _record_first_byte(chunks: AsyncIterator[str], state: dict) -> AsyncIterator[str]:
+    """Pass the stream through, noting how long the first part of the reply took to leave the server."""
+    async for chunk in chunks:
+        if "ttft_ms" not in state:
+            state["ttft_ms"] = int((time.perf_counter() - state["started"]) * 1000)
+        yield chunk
+
+
 def _save_streamed(state: dict) -> None:
     db.safe(
         db.save_message,
@@ -457,6 +465,7 @@ def _save_streamed(state: dict) -> None:
         total_ms=state.get("total_ms"),
         fallback_used=state.get("fallback_used", False),
         error_type=state.get("error_type"),
+        ttft_ms=state.get("ttft_ms"),
     )
     if state["voice"]:
         db.safe(db.mark_voice_used, state["session_id"])
@@ -479,7 +488,7 @@ async def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
         "reply": None,
     }
     return StreamingResponse(
-        _stream_events(body.message, state),
+        _record_first_byte(_stream_events(body.message, state), state),
         media_type="application/x-ndjson",
         background=BackgroundTask(_save_streamed, state),
     )
