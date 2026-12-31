@@ -508,17 +508,19 @@ def safe(fn, *args, **kwargs) -> None:
 VISIT_HOURLY_CAP = 200
 
 
-def record_visit(country: str, device: str, source: str, mine: bool = False) -> None:
+def record_visit(country: str, device: str, source: str, mine: bool = False) -> bool:
+    """Stores one visit. False when the hourly cap is reached and nothing was stored."""
     with _connect() as conn:
         recent = conn.execute(
             "select count(*) from twin_page_visits where created_at > now() - interval '1 hour'"
         ).fetchone()[0]
         if recent >= VISIT_HOURLY_CAP:
-            return
+            return False
         conn.execute(
             "insert into twin_page_visits (country, device, source, mine) values (%s, %s, %s, %s)",
             (country, device, source, mine),
         )
+        return True
 
 
 def record_visit_time(

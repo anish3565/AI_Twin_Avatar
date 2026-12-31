@@ -2,7 +2,7 @@
 
 import os
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from . import db, notify
 
@@ -14,6 +14,14 @@ BOT_NAMES = (
 COUNTRY_PATTERN = re.compile(r"^[A-Z]{2}$")
 HOST_PATTERN = re.compile(r"^[a-z0-9.-]{1,200}$", re.IGNORECASE)
 UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+IST = timezone(timedelta(hours=5, minutes=30))  # the time shown in a visit message
+DEVICE_ICONS = {"desktop": "💻", "mobile": "📱", "tablet": "📱"}
+# Names for the countries visitors are likeliest to come from. Others show their two-letter code.
+COUNTRY_NAMES = {
+    "AE": "United Arab Emirates", "AU": "Australia", "CA": "Canada", "DE": "Germany", "FR": "France",
+    "GB": "United Kingdom", "IE": "Ireland", "IN": "India", "JP": "Japan", "NL": "Netherlands",
+    "SG": "Singapore", "US": "United States",
+}
 
 
 def is_bot(user_agent: str) -> bool:
@@ -52,6 +60,34 @@ def source_of(value: str) -> str | None:
 
 def valid_visit_id(value: str | None) -> bool:
     return bool(value and UUID_PATTERN.match(value))
+
+
+def country_label(code: str) -> str:
+    if not code:
+        return "🌍 Unknown country"
+    # A flag emoji is the two letters written as regional indicator symbols.
+    flag = "".join(chr(0x1F1E6 + ord(letter) - ord("A")) for letter in code)
+    return f"{flag} {COUNTRY_NAMES.get(code, code)}"
+
+
+def visit_text(country: str, device: str, source: str, when: datetime) -> str:
+    """Telegram HTML. Safe unescaped: country, device and source are all checked before they get here."""
+    local = when.astimezone(IST)
+    return "\n".join([
+        "🤖 <b>Someone opened your AI Twin</b>",
+        "",
+        f"{DEVICE_ICONS.get(device, DEVICE_ICONS['desktop'])} {device.capitalize()}",
+        f"🔗 From: {source or 'a direct link'}",
+        country_label(country),
+        "",
+        f"🕒 {local.day} {local:%b %Y, %H:%M} IST",
+    ])
+
+
+def count_visit(country: str, device: str, source: str, mine: bool) -> None:
+    """Stores a visit and says so at once. My own visits are stored but never announced."""
+    if db.record_visit(country, device, source, mine) and not mine:
+        notify.send_visit_alert(visit_text(country, device, source, datetime.now(UTC)))
 
 
 def digest_text(day: date, stats: dict) -> str:

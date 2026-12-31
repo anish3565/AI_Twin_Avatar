@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from app import db, main, notify, visits
@@ -334,3 +334,64 @@ def test_owner_numbers_are_split_by_the_mine_flag(monkeypatch):
     assert (result["total"], result["today"], result["last_7_days"]) == (7, 1, 4)
     assert result["timed"] == 2 and result["average_seconds"] == 130
     assert all(p == (True,) for p in conn.params), "every query is filtered to one group"
+
+
+# Instant visit message.
+
+@pytest.fixture
+def alerts(monkeypatch, recorded):
+    sent = []
+    monkeypatch.setattr(db, "record_visit", lambda *args: True)
+    monkeypatch.setattr(notify, "send_visit_alert", sent.append)
+    return sent
+
+
+def test_each_counted_visit_sends_a_message_at_once(client, alerts):
+    client.post("/visit", json={"kind": "visit", "source": "linkedin.com"},
+                headers={"user-agent": PHONE, "x-vercel-ip-country": "IN"})
+    assert len(alerts) == 1
+    assert alerts[0].startswith(
+        "🤖 <b>Someone opened your AI Twin</b>\n\n📱 Mobile\n🔗 From: linkedin.com\n🇮🇳 India\n\n🕒 ")
+
+
+def test_my_own_visits_bots_and_time_reports_send_no_message(client, alerts):
+    client.post("/visit", json={"kind": "visit", "mine": True}, headers={"user-agent": HUMAN})
+    client.post("/visit", json={"kind": "visit"}, headers={"user-agent": "curl/8.0"})
+    client.post("/visit", json={"kind": "time", "visit_id": TAB_ID, "seconds": 40}, headers={"user-agent": HUMAN})
+    assert alerts == []
+
+
+def test_a_visit_that_was_not_stored_sends_no_message(client, alerts, monkeypatch):
+    monkeypatch.setattr(db, "record_visit", lambda *args: False)  # the hourly cap was reached
+    client.post("/visit", json={"kind": "visit"}, headers={"user-agent": HUMAN})
+    assert alerts == []
+
+
+def test_visit_text_is_in_india_time_and_names_gaps():
+    text = visits.visit_text("", "desktop", "", datetime(2026, 12, 31, 20, 0, tzinfo=UTC))
+    assert "From: a direct link" in text
+    assert "Unknown country" in text
+    assert "1 Jan 2027, 01:30 IST" in text
+    assert visits.country_label("BR") == "🇧🇷 BR"  # no name listed, so the code
+
+
+def test_record_visit_says_whether_it_stored_the_visit(monkeypatch):
+    monkeypatch.setattr(db, "_connect", lambda: FakeConn(recent=0))
+    assert db.record_visit("IN", "desktop", "") is True
+    monkeypatch.setattr(db, "_connect", lambda: FakeConn(recent=db.VISIT_HOURLY_CAP))
+    assert db.record_visit("IN", "desktop", "") is False
+
+
+def test_visit_alert_uses_the_visit_bot_only(monkeypatch):
+    posts = []
+    monkeypatch.setenv("VISIT_ALERT_BOT_TOKEN", "visit-token")
+    monkeypatch.setenv("VISIT_ALERT_CHAT_ID", "7")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "lead-token")
+    monkeypatch.setattr(notify.httpx, "post", lambda url, **kw: posts.append((url, kw["json"])) or _Ok())
+    notify.send_visit_alert("hello")
+    assert posts == [("https://api.telegram.org/botvisit-token/sendMessage", {"chat_id": "7", "text": "hello", "parse_mode": "HTML"})]
+
+
+class _Ok:
+    def raise_for_status(self):
+        pass

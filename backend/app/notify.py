@@ -41,7 +41,15 @@ def send_lead_alert(visitor: dict) -> None:
         logger.exception("Telegram lead alert failed")
 
 
+def send_visit_alert(text: str) -> None:
+    _send_to_visit_bot(text, "alert", parse_mode="HTML")
+
+
 def send_visit_digest(text: str) -> None:
+    _send_to_visit_bot(text, "digest")
+
+
+def _send_to_visit_bot(text: str, what: str, **extra: str) -> None:
     # Separate bot and chat from the lead alerts, so visit counts never mix with leads.
     token = os.environ.get("VISIT_ALERT_BOT_TOKEN")
     chat_id = os.environ.get("VISIT_ALERT_CHAT_ID")
@@ -50,9 +58,9 @@ def send_visit_digest(text: str) -> None:
     try:
         r = httpx.post(
             TELEGRAM_URL.format(token=token),
-            json={"chat_id": chat_id, "text": text},
+            json={"chat_id": chat_id, "text": text, **extra},
             timeout=10,
         )
         r.raise_for_status()
     except Exception:
-        logger.exception("Telegram visit digest failed")
+        logger.exception("Telegram visit %s failed", what)
