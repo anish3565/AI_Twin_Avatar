@@ -2,7 +2,7 @@
 
 import os
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from . import db, notify
 
@@ -14,6 +14,7 @@ BOT_NAMES = (
 COUNTRY_PATTERN = re.compile(r"^[A-Z]{2}$")
 HOST_PATTERN = re.compile(r"^[a-z0-9.-]{1,200}$", re.IGNORECASE)
 UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+IST = timezone(timedelta(hours=5, minutes=30))  # the time shown in a visit message
 
 
 def is_bot(user_agent: str) -> bool:
@@ -52,6 +53,23 @@ def source_of(value: str) -> str | None:
 
 def valid_visit_id(value: str | None) -> bool:
     return bool(value and UUID_PATTERN.match(value))
+
+
+def visit_text(country: str, device: str, source: str, when: datetime) -> str:
+    local = when.astimezone(IST)
+    return "\n".join([
+        "New visit to your AI twin",
+        f"Device: {device}",
+        f"Source: {source or 'Direct'}",
+        f"Country: {country or 'Unknown'}",
+        f"Time: {local.day} {local:%b, %H:%M} IST",
+    ])
+
+
+def count_visit(country: str, device: str, source: str, mine: bool) -> None:
+    """Stores a visit and says so at once. My own visits are stored but never announced."""
+    if db.record_visit(country, device, source, mine) and not mine:
+        notify.send_visit_alert(visit_text(country, device, source, datetime.now(UTC)))
 
 
 def digest_text(day: date, stats: dict) -> str:

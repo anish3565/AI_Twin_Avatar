@@ -243,7 +243,7 @@ def record_visit(body: VisitIn, request: Request, background: BackgroundTasks) -
     country = visits.country_of(request.headers.get("x-vercel-ip-country", ""))
     device = visits.device_of(user_agent)
     if body.kind == "visit":
-        background.add_task(db.safe, db.record_visit, country, device, source, body.mine)
+        background.add_task(db.safe, visits.count_visit, country, device, source, body.mine)
         if not body.mine:
             background.add_task(db.safe, visits.send_yesterday_digest)
         return Response(status_code=204)
