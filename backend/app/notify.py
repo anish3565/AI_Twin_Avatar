@@ -42,14 +42,14 @@ def send_lead_alert(visitor: dict) -> None:
 
 
 def send_visit_alert(text: str) -> None:
-    _send_to_visit_bot(text, "alert")
+    _send_to_visit_bot(text, "alert", parse_mode="HTML")
 
 
 def send_visit_digest(text: str) -> None:
     _send_to_visit_bot(text, "digest")
 
 
-def _send_to_visit_bot(text: str, what: str) -> None:
+def _send_to_visit_bot(text: str, what: str, **extra: str) -> None:
     # Separate bot and chat from the lead alerts, so visit counts never mix with leads.
     token = os.environ.get("VISIT_ALERT_BOT_TOKEN")
     chat_id = os.environ.get("VISIT_ALERT_CHAT_ID")
@@ -58,7 +58,7 @@ def _send_to_visit_bot(text: str, what: str) -> None:
     try:
         r = httpx.post(
             TELEGRAM_URL.format(token=token),
-            json={"chat_id": chat_id, "text": text},
+            json={"chat_id": chat_id, "text": text, **extra},
             timeout=10,
         )
         r.raise_for_status()

@@ -350,7 +350,8 @@ def test_each_counted_visit_sends_a_message_at_once(client, alerts):
     client.post("/visit", json={"kind": "visit", "source": "linkedin.com"},
                 headers={"user-agent": PHONE, "x-vercel-ip-country": "IN"})
     assert len(alerts) == 1
-    assert alerts[0].startswith("New visit to your AI twin\nDevice: mobile\nSource: linkedin.com\nCountry: IN\nTime: ")
+    assert alerts[0].startswith(
+        "🤖 <b>Someone opened your AI Twin</b>\n\n📱 Mobile\n🔗 From: linkedin.com\n🇮🇳 India\n\n🕒 ")
 
 
 def test_my_own_visits_bots_and_time_reports_send_no_message(client, alerts):
@@ -368,9 +369,10 @@ def test_a_visit_that_was_not_stored_sends_no_message(client, alerts, monkeypatc
 
 def test_visit_text_is_in_india_time_and_names_gaps():
     text = visits.visit_text("", "desktop", "", datetime(2026, 12, 31, 20, 0, tzinfo=UTC))
-    assert "Source: Direct" in text
-    assert "Country: Unknown" in text
-    assert "Time: 1 Jan, 01:30 IST" in text
+    assert "From: a direct link" in text
+    assert "Unknown country" in text
+    assert "1 Jan 2027, 01:30 IST" in text
+    assert visits.country_label("BR") == "🇧🇷 BR"  # no name listed, so the code
 
 
 def test_record_visit_says_whether_it_stored_the_visit(monkeypatch):
@@ -387,7 +389,7 @@ def test_visit_alert_uses_the_visit_bot_only(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "lead-token")
     monkeypatch.setattr(notify.httpx, "post", lambda url, **kw: posts.append((url, kw["json"])) or _Ok())
     notify.send_visit_alert("hello")
-    assert posts == [("https://api.telegram.org/botvisit-token/sendMessage", {"chat_id": "7", "text": "hello"})]
+    assert posts == [("https://api.telegram.org/botvisit-token/sendMessage", {"chat_id": "7", "text": "hello", "parse_mode": "HTML"})]
 
 
 class _Ok:

@@ -15,6 +15,13 @@ COUNTRY_PATTERN = re.compile(r"^[A-Z]{2}$")
 HOST_PATTERN = re.compile(r"^[a-z0-9.-]{1,200}$", re.IGNORECASE)
 UUID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 IST = timezone(timedelta(hours=5, minutes=30))  # the time shown in a visit message
+DEVICE_ICONS = {"desktop": "💻", "mobile": "📱", "tablet": "📱"}
+# Names for the countries visitors are likeliest to come from. Others show their two-letter code.
+COUNTRY_NAMES = {
+    "AE": "United Arab Emirates", "AU": "Australia", "CA": "Canada", "DE": "Germany", "FR": "France",
+    "GB": "United Kingdom", "IE": "Ireland", "IN": "India", "JP": "Japan", "NL": "Netherlands",
+    "SG": "Singapore", "US": "United States",
+}
 
 
 def is_bot(user_agent: str) -> bool:
@@ -55,14 +62,25 @@ def valid_visit_id(value: str | None) -> bool:
     return bool(value and UUID_PATTERN.match(value))
 
 
+def country_label(code: str) -> str:
+    if not code:
+        return "🌍 Unknown country"
+    # A flag emoji is the two letters written as regional indicator symbols.
+    flag = "".join(chr(0x1F1E6 + ord(letter) - ord("A")) for letter in code)
+    return f"{flag} {COUNTRY_NAMES.get(code, code)}"
+
+
 def visit_text(country: str, device: str, source: str, when: datetime) -> str:
+    """Telegram HTML. Safe unescaped: country, device and source are all checked before they get here."""
     local = when.astimezone(IST)
     return "\n".join([
-        "New visit to your AI twin",
-        f"Device: {device}",
-        f"Source: {source or 'Direct'}",
-        f"Country: {country or 'Unknown'}",
-        f"Time: {local.day} {local:%b, %H:%M} IST",
+        "🤖 <b>Someone opened your AI Twin</b>",
+        "",
+        f"{DEVICE_ICONS.get(device, DEVICE_ICONS['desktop'])} {device.capitalize()}",
+        f"🔗 From: {source or 'a direct link'}",
+        country_label(country),
+        "",
+        f"🕒 {local.day} {local:%b %Y, %H:%M} IST",
     ])
 
 
