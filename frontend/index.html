@@ -151,11 +151,23 @@
       width: 3px; height: var(--min); border-radius: 2px; background: var(--tone);
       transition: height 90ms linear, background-color 200ms ease;
     }
-    .orb span:nth-child(1), .orb span:nth-child(5) { --k: 0.45; }
-    .orb span:nth-child(2), .orb span:nth-child(4) { --k: 0.7; }
-    .orb span:nth-child(3) { --k: 1; }
-    /* Ready and thinking stay as still dots; listening follows the mic level; speaking shows a fixed active shape */
+    .orb span:nth-child(1) { --k: 0.45; --i: 0; }
+    .orb span:nth-child(2) { --k: 0.7; --i: 1; }
+    .orb span:nth-child(3) { --k: 1; --i: 2; }
+    .orb span:nth-child(4) { --k: 0.7; --i: 3; }
+    .orb span:nth-child(5) { --k: 0.45; --i: 4; }
+    /* Ready stays as still dots. Listening follows the mic level. Thinking and speaking move in a wave,
+       which stops with reduced motion (the static shape stays). */
     .orb[data-state="thinking"] { --tone: #a78bfa; }
+    .orb[data-state="thinking"] span {
+      height: calc(var(--min) + (var(--max) - var(--min)) * var(--k) * 0.5);
+      animation: orb-think 1.1s ease-in-out infinite;
+      animation-delay: calc(var(--i) * -0.14s);
+    }
+    @keyframes orb-think {
+      0%, 100% { transform: scaleY(0.4); opacity: 0.55; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
     .orb[data-state="listening"] {
       --tone: #4f9dff;
       box-shadow: inset 0 0 0 1px rgba(79, 157, 255, 0.6), 0 0 calc(var(--level) * 28px) rgba(79, 157, 255, 0.35);
@@ -164,7 +176,15 @@
       height: calc(var(--min) + (var(--max) - var(--min)) * var(--k) * min(1, var(--level) * 3));
     }
     .orb[data-state="speaking"] { --tone: #2dd4bf; box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.5); }
-    .orb[data-state="speaking"] span { height: calc(var(--min) + (var(--max) - var(--min)) * var(--k) * 0.6); }
+    .orb[data-state="speaking"] span {
+      height: calc(var(--min) + (var(--max) - var(--min)) * var(--k) * 0.85);
+      animation: orb-speak 640ms ease-in-out infinite;
+      animation-delay: calc(var(--i) * -0.12s);
+    }
+    @keyframes orb-speak {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
     /* Status line: always the same height, so it never pushes the layout */
     .caption {
       flex: none; box-sizing: border-box; height: 1.9em; line-height: 1.9em; max-width: 90%; margin: 6px 0 0;
