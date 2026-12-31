@@ -5,6 +5,8 @@ from html import escape
 import httpx
 
 logger = logging.getLogger(__name__)
+# A bot token is part of Telegram's address, and httpx logs every address it calls.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 TELEGRAM_URL = "https://api.telegram.org/bot{token}/sendMessage"
 FIELDS = (
@@ -15,6 +17,13 @@ FIELDS = (
     ("Email", "email"),
     ("LinkedIn", "linkedin_url"),
 )
+
+
+def _reason(error: Exception) -> str:
+    """What went wrong without the error's own text, which carries the address and so the token."""
+    if isinstance(error, httpx.HTTPStatusError):
+        return f"status {error.response.status_code}"
+    return type(error).__name__
 
 
 def format_lead(visitor: dict) -> str:
@@ -39,8 +48,8 @@ def send_lead_alert(visitor: dict) -> None:
             timeout=10,
         )
         r.raise_for_status()
-    except Exception:
-        logger.exception("Telegram lead alert failed")
+    except Exception as error:
+        logger.error("Telegram lead alert failed: %s", _reason(error))
 
 
 def send_visit_alert(text: str) -> None:
@@ -64,5 +73,5 @@ def _send_to_visit_bot(text: str, what: str, **extra: str) -> None:
             timeout=10,
         )
         r.raise_for_status()
-    except Exception:
-        logger.exception("Telegram visit %s failed", what)
+    except Exception as error:
+        logger.error("Telegram visit %s failed: %s", what, _reason(error))

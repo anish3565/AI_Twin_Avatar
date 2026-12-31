@@ -1,5 +1,7 @@
+import logging
 from datetime import UTC, date, datetime
 
+import httpx
 import pytest
 from app import db, main, notify, visits
 from app.ratelimit import RateLimiter
@@ -403,3 +405,19 @@ def test_lead_message_has_bold_labels_and_escapes_what_the_visitor_typed():
         "👤 <b>New visitor identified</b>\n\n<b>Name:</b> A &lt;b&gt;&amp;\n"
         "<b>Company:</b> Comp\n<b>Hiring for:</b> Soft"
     )
+
+
+@pytest.mark.parametrize("status", [200, 401])
+def test_bot_tokens_never_reach_the_logs(monkeypatch, caplog, status):
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status)))
+    monkeypatch.setattr(notify.httpx, "post", client.post)
+    for name in ("TELEGRAM_BOT_TOKEN", "VISIT_ALERT_BOT_TOKEN"):
+        monkeypatch.setenv(name, "123:SECRET")
+    for name in ("TELEGRAM_CHAT_ID", "VISIT_ALERT_CHAT_ID"):
+        monkeypatch.setenv(name, "7")
+    caplog.set_level(logging.DEBUG)
+    notify.send_lead_alert({"name": "A"})
+    notify.send_visit_alert("hello")
+    notify.send_visit_digest("hello")
+    assert "SECRET" not in caplog.text
+    assert caplog.text.count("Telegram") == (3 if status == 401 else 0)  # failures are still reported
