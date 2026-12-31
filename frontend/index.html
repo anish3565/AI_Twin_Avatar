@@ -73,10 +73,6 @@
     .msg.error { background: var(--danger-bg); border-color: rgba(255, 110, 110, 0.35); color: var(--danger); }
     .msg.thinking { color: var(--muted); font-style: italic; background: transparent; border-style: dashed; box-shadow: none; animation: pulse 1.4s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: 0.55; } }
-    .msg.consent-choices {
-      max-width: 100%; align-self: stretch; background: transparent; border: 0; box-shadow: none; padding: 4px 0 0;
-      display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-start; white-space: normal;
-    }
 
     /* Composer */
     form.ask { display: flex; gap: 8px; margin-top: 12px; }
@@ -144,20 +140,6 @@
     }
     #switch-mode.switch:hover:not(:disabled) { background: var(--surface2); filter: none; }
     #details-btn { position: fixed; right: 16px; bottom: 16px; z-index: 1; box-shadow: var(--shadow); }
-
-    /* Share-details hint */
-    #share-hint { position: fixed; inset: 0; z-index: 4; background: rgba(5, 8, 18, 0.45); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
-    .share-bubble {
-      position: absolute; right: 16px; bottom: 84px; max-width: 300px; background: var(--surface); color: var(--ink);
-      border: 1px solid var(--line); border-radius: 16px; padding: 16px; box-shadow: var(--shadow);
-      display: flex; flex-direction: column; gap: 12px;
-    }
-    .share-bubble::after {
-      content: ''; position: absolute; right: 28px; bottom: -8px; width: 14px; height: 14px;
-      background: var(--surface); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: rotate(45deg);
-    }
-    .share-bubble p { margin: 0; font-size: 0.95rem; line-height: 1.45; }
-    .share-bubble button { align-self: flex-end; }
 
     /* Mode chooser */
     .chooser {
@@ -240,7 +222,6 @@
     }
     body.voice-mode:not(.history-open) #log .msg.user { font-weight: 600; color: var(--muted); }
     body.voice-mode:not(.history-open) #log .msg.error { color: var(--danger); }
-    body.voice-mode:not(.history-open) #log .msg.consent-choices { display: flex; justify-content: center; margin: 18px 0 22px; padding: 0; font-size: 1rem; }
     /* Scrolling up opens the full history in a scrollable panel. */
     body.voice-mode.history-open #log {
       height: 45vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
@@ -248,14 +229,12 @@
     }
     body.voice-mode.history-open #log .msg { display: block; text-align: initial; }
     body.voice-mode.history-open #log .msg.user { text-align: left; }
-    body.voice-mode.history-open #log .msg.consent-choices { display: flex; }
 
     @media (max-width: 560px) {
       main { padding: 14px 12px 12px; }
       h1 { padding-right: 104px; margin-bottom: 8px; font-size: 1.05rem; }
       .msg { max-width: 90%; }
       #details-btn { right: 12px; bottom: 12px; padding: 9px 14px; font-size: 0.9rem; }
-      .share-bubble { right: 12px; bottom: 70px; }
       #switch-mode.switch { top: 10px; right: 10px; }
       .chooser-card .choices { flex-direction: column; }
     }
@@ -332,13 +311,6 @@
   <button id="switch-mode" type="button" class="switch" hidden>Switch mode</button>
 
   <button id="details-btn" type="button">Share your details</button>
-
-  <div id="share-hint" hidden>
-    <div class="share-bubble" role="dialog" aria-modal="true" aria-labelledby="share-hint-text">
-      <p id="share-hint-text">You can share your details at any time if you wish, using the Share your details button below.</p>
-      <button type="button" id="share-hint-ok">Got it</button>
-    </div>
-  </div>
 
   <div id="overlay" hidden>
     <form id="gate" novalidate>

@@ -11,16 +11,6 @@ const gateError = document.getElementById("gate-error");
 const gateSubmit = document.getElementById("gate-submit");
 const gateCancel = document.getElementById("gate-cancel");
 
-const FIELDS = [
-  ["name", "What's your name?"],
-  ["company", "Which company are you with?"],
-  ["role", "What's your role there?"],
-  ["hiring_for", "Which role are you hiring for?"],
-];
-const CONSENT_PROMPT =
-  "Before we start, may I take a few quick details about you? This chat and your details may be stored and used for analytics. Reply yes to share them, or no or skip to go straight to chat.";
-const NO_SHARE_REPLY = "Okay, nothing has been shared. Ask me anything about my experience, projects or education.";
-
 const SPEECH_CHUNK_MAX = 200;
 const ECHO_TAIL_MS = 500;
 const ECHO_WINDOW_MS = 3000;
@@ -29,8 +19,6 @@ const MAX_FAILURES = 3;
 
 let sessionId = null;
 let detailsSaved = false;
-let flowStep = -1;
-const answers = {};
 
 const readAloud = document.getElementById("read-aloud");
 const mic = document.getElementById("mic");
@@ -587,75 +575,6 @@ async function saveVisitor(fields) {
 function markSaved() {
   detailsSaved = true;
   detailsButton.hidden = true;
-  flowStep = -1;
-}
-
-function endFlow(text) {
-  flowStep = -1;
-  addMessage(text, "bot");
-}
-
-async function saveAnswers() {
-  const saved = await saveVisitor({
-    name: answers.name,
-    company: answers.company,
-    role: answers.role,
-    hiring_for: answers.hiring_for,
-    email: null,
-    linkedin_url: null,
-  });
-  if (!saved) {
-    addMessage("Could not save your details. Send any message to try again, or type skip to go straight to chat.", "error");
-    return;
-  }
-  markSaved();
-  addMessage(`Thanks, ${answers.name}. Ask me anything about my experience, projects or education.`, "bot");
-}
-
-const YES_WORDS = /^(y|yes|yeah|yep|yup|sure|ok|okay|alright)$/;
-const NO_WORDS = /^(n|no|nope|nah)$/;
-
-function parseConsent(message) {
-  const words = wordsOf(message).join(" ");
-  if (YES_WORDS.test(words)) return true;
-  if (NO_WORDS.test(words) || words === "no thanks") return false;
-  return null;
-}
-
-async function handleFlow(message) {
-  if (message.toLowerCase() === "skip") {
-    endFlow("No problem. Ask me anything about my experience, projects or education.");
-    showShareHint();
-    return;
-  }
-  if (flowStep === 0) {
-    const consent = parseConsent(message);
-    if (consent === true) {
-      flowStep = 1;
-      addMessage(FIELDS[0][1], "bot");
-    } else if (consent === false) {
-      endFlow(NO_SHARE_REPLY);
-      showShareHint();
-    } else {
-      addMessage("Please reply yes or no.", "bot");
-    }
-    return;
-  }
-  if (flowStep > FIELDS.length) {
-    await saveAnswers();
-    return;
-  }
-  if (message.length > 120) {
-    addMessage("Please keep that under 120 characters.", "bot");
-    return;
-  }
-  answers[FIELDS[flowStep - 1][0]] = message;
-  flowStep++;
-  if (flowStep <= FIELDS.length) {
-    addMessage(FIELDS[flowStep - 1][1], "bot");
-  } else {
-    await saveAnswers();
-  }
 }
 
 function rememberTurn(question, reply) {
@@ -674,15 +593,12 @@ function collapseRepeatedWords(text) {
 
 async function sendMessage(message, voice = false) {
   stopSpeaking();
-  document.querySelectorAll(".consent-choices").forEach((row) => row.remove());
   setHistory(false);
   addMessage(collapseRepeatedWords(message), "user");
   busy = true;
   const thinking = addMessage("Thinking...", "thinking");
   try {
-    if (flowStep >= 0) {
-      await handleFlow(message);
-    } else if (lastReply && REPEAT_REQUEST.test(wordsOf(message).join(" "))) {
+    if (lastReply && REPEAT_REQUEST.test(wordsOf(message).join(" "))) {
       addMessage(lastReply, "bot");
     } else {
       await answerStreaming(message, thinking, voice);
@@ -806,56 +722,13 @@ stageMain.addEventListener("touchmove", (event) => {
 
 historyBtn.addEventListener("click", () => setHistory(!isHistoryOpen()));
 
-// Shown after someone declines the details: a dimmed page with a small guide bubble.
-const shareHint = document.getElementById("share-hint");
-const shareHintOk = document.getElementById("share-hint-ok");
-
-function showShareHint() {
-  shareHint.hidden = false;
-  shareHintOk.focus();
-}
-
-function hideShareHint() {
-  shareHint.hidden = true;
-}
-
-shareHintOk.addEventListener("click", hideShareHint);
-shareHint.addEventListener("click", (event) => {
-  if (event.target === shareHint) hideShareHint();
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !shareHint.hidden) hideShareHint();
-});
-
-// Yes and No buttons under the details prompt, so nobody has to type a reply.
-// They act exactly like typing "yes" or "no". The row goes as soon as anything is sent.
-function addConsentChoices() {
-  const row = document.createElement("div");
-  row.className = "msg consent-choices";
-  const yes = document.createElement("button");
-  yes.type = "button";
-  yes.textContent = "Yes, share my details";
-  const no = document.createElement("button");
-  no.type = "button";
-  no.className = "secondary";
-  no.textContent = "No, skip";
-  yes.addEventListener("click", () => sendMessage("yes"));
-  no.addEventListener("click", () => sendMessage("no"));
-  row.append(yes, no);
-  log.appendChild(row);
-  log.scrollTop = log.scrollHeight;
-}
-
-// First visit: greeting and the details prompt, then the chosen mode.
+// First visit: greeting, then the chosen mode. Details are shared only through the Share your details button.
 function startChat(mode) {
   chatStarted = true;
   // Apply the mode first: applyMode stops any speech already queued,
   // so the greeting must be added after it or it is never spoken.
   applyMode(mode);
   addMessage("Hi, I'm Anish's AI twin. Ask me about my experience, projects or education.", "bot");
-  addMessage(CONSENT_PROMPT, "bot");
-  addConsentChoices();
-  flowStep = 0;
 }
 
 // Switching modes keeps the conversation, the details flow and recent turns.
