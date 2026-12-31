@@ -707,6 +707,13 @@ function startChat(mode) {
 }
 
 // Switching modes keeps the conversation, the details flow and recent turns.
+// Fades the stage in after a mode change. Opacity only, so nothing moves;
+// skipped when the visitor asks for reduced motion.
+function fadeIn(el) {
+  if (!el || !el.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
+}
+
 function applyMode(mode) {
   stopSpeaking();
   currentMode = mode;
@@ -735,6 +742,7 @@ function applyMode(mode) {
   }
   modeBar.hidden = !chatStarted;
   updateModeButtons();
+  fadeIn(document.getElementById("stage"));
 }
 
 function updateModeButtons() {

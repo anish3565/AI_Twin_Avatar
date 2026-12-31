@@ -114,11 +114,15 @@
     button.icon:hover:not(:disabled) { background: var(--line); filter: none; }
     button.icon.listening { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
     /* Microphone: same size in both states; state shows by colour, icon and a dot */
-    #mic { position: relative; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-    #mic.listening::after {
-      content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%;
-      background: #ff5d5d; box-shadow: 0 0 0 2px var(--surface2);
+    #mic {
+      position: relative; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+      transition: background-color 200ms ease, color 200ms ease, box-shadow 200ms ease;
     }
+    #mic::after {
+      content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%;
+      background: #ff5d5d; box-shadow: 0 0 0 2px var(--surface2); opacity: 0; transition: opacity 200ms ease;
+    }
+    #mic.listening::after { opacity: 1; }
     #send { padding: 10px 20px; }
 
     .notice { font-size: 0.8rem; color: var(--muted); margin: 8px 4px 0; line-height: 1.5; }
