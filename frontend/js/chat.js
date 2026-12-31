@@ -153,6 +153,7 @@ function estimatedSpeechMs(chunks) {
 
 const VOICE_PREFERENCE = [
   /Microsoft (Guy|Ryan|Christopher|Eric|Davis).*Natural/i,
+  /Microsoft (Andrew|Brian|Brandon|Jason|Tony|Roger|Adam|Steffan|Thomas|Oliver|William|Liam|Connor).*Natural/i,
   /Google UK English Male/i,
   /Daniel/i,
   /Alex/i,
