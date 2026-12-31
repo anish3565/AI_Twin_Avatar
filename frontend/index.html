@@ -138,13 +138,33 @@
 
     /* Voice orb and caption */
     .orb-wrap { position: relative; display: flex; align-items: center; }
+    /* Voice orb: four states (ready, listening, thinking, speaking) shown as a waveform */
     .orb {
-      width: 28px; height: 28px; border-radius: 50%;
-      background: radial-gradient(circle at 35% 35%, #bfe3ff, #4f7cff 70%);
-      transform: scale(calc(1 + var(--level, 0) * 0.6));
-      box-shadow: 0 0 calc(var(--level, 0) * 36px) calc(var(--level, 0) * 12px) rgba(79, 124, 255, 0.45);
-      transition: transform 90ms linear, box-shadow 90ms linear;
+      --min: 3px; --max: 20px; --tone: #7b8aa8; --level: 0;
+      position: relative; width: 28px; height: 28px; border-radius: 50%; cursor: default;
+      display: flex; align-items: center; justify-content: center; gap: 3px;
+      background: radial-gradient(circle at 35% 35%, #2a3a5e, #141c33 75%);
+      box-shadow: inset 0 0 0 1px rgba(160, 180, 220, 0.25);
+      transition: box-shadow 200ms ease;
     }
+    .orb span {
+      width: 3px; height: var(--min); border-radius: 2px; background: var(--tone);
+      transition: height 90ms linear, background-color 200ms ease;
+    }
+    .orb span:nth-child(1), .orb span:nth-child(5) { --k: 0.45; }
+    .orb span:nth-child(2), .orb span:nth-child(4) { --k: 0.7; }
+    .orb span:nth-child(3) { --k: 1; }
+    /* Ready and thinking stay as still dots; listening follows the mic level; speaking shows a fixed active shape */
+    .orb[data-state="thinking"] { --tone: #a78bfa; }
+    .orb[data-state="listening"] {
+      --tone: #4f9dff;
+      box-shadow: inset 0 0 0 1px rgba(79, 157, 255, 0.6), 0 0 calc(var(--level) * 28px) rgba(79, 157, 255, 0.35);
+    }
+    .orb[data-state="listening"] span {
+      height: calc(var(--min) + (var(--max) - var(--min)) * var(--k) * min(1, var(--level) * 3));
+    }
+    .orb[data-state="speaking"] { --tone: #2dd4bf; box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.5); }
+    .orb[data-state="speaking"] span { height: calc(var(--min) + (var(--max) - var(--min)) * var(--k) * 0.6); }
     /* Status line: always the same height, so it never pushes the layout */
     .caption {
       flex: none; box-sizing: border-box; height: 1.9em; line-height: 1.9em; max-width: 90%; margin: 6px 0 0;
@@ -252,7 +272,8 @@
     body.voice-mode .controls label { background: transparent; border-color: transparent; }
     body.voice-mode .notice { text-align: center; }
     body.voice-mode .orb-wrap { display: flex; flex-direction: column; align-items: center; }
-    body.voice-mode .orb { width: 150px; height: 150px; cursor: pointer; }
+    body.voice-mode .orb { width: 150px; height: 150px; cursor: pointer; --max: 64px; --min: 4px; gap: 10px; }
+    body.voice-mode .orb span { width: 6px; border-radius: 3px; }
     body.voice-mode #log {
       flex: 1; width: 100%; min-height: 0; overflow: hidden; background: transparent; border: 0; box-shadow: none;
       padding: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 0;
@@ -275,6 +296,7 @@
     @media (max-height: 760px) {
       .visual { height: 150px; }
       body.voice-mode .orb, .avatar { width: 116px; height: 116px; }
+      body.voice-mode .orb { --max: 48px; gap: 8px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
@@ -345,7 +367,9 @@
       </svg>
     </div>
         <div id="orb-wrap" class="orb-wrap" hidden>
-          <div id="orb" class="orb" role="img" aria-label="Listening"></div>
+          <div id="orb" class="orb" data-state="ready" role="img" aria-label="Voice ready. Press the microphone to speak">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
         </div>
         <p id="caption" class="caption" aria-live="polite"></p>
       </div>

@@ -194,8 +194,10 @@ function isVoiceAudible() {
 function stopSpeaking() {
   speechToken++;
   pendingChunks = 0;
+  updateOrb();
   if (botSpeaking) speechEndedAt = performance.now();
   botSpeaking = false;
+  updateOrb();
   audibleUtterances.clear();
   if (canSpeak) speechSynthesis.cancel();
   releaseMic();
@@ -208,12 +210,15 @@ function speakText(text) {
   if (!chunks.length) return;
   const token = speechToken;
   botSpeaking = true;
+  updateOrb();
   pendingChunks = chunks.length;
+  updateOrb();
   holdMic();
   const markDone = () => {
     whenBotQuiet(() => {
       if (token !== speechToken) return;
       botSpeaking = false;
+      updateOrb();
       speechEndedAt = performance.now();
       releaseMic();
     });
@@ -224,6 +229,7 @@ function speakText(text) {
     const finish = () => {
       if (token !== speechToken) return;
       pendingChunks--;
+      updateOrb();
       if (pendingChunks > 0) return;
       setTimeout(markDone, ECHO_TAIL_MS);
     };
@@ -236,6 +242,7 @@ function speakText(text) {
 function startStreamSpeech() {
   stopSpeaking();
   botSpeaking = true;
+  updateOrb();
   holdMic();
   return { token: speechToken, chars: 0, done: false, watchdog: null };
 }
@@ -244,6 +251,7 @@ function markSpeechDone(speech) {
   whenBotQuiet(() => {
     if (speech.token !== speechToken) return;
     botSpeaking = false;
+    updateOrb();
     speechEndedAt = performance.now();
     releaseMic();
   });
@@ -256,10 +264,12 @@ function speakAppend(speech, text) {
   speech.watchdog = setTimeout(() => markSpeechDone(speech), speechBudgetMs(speech.chars) + ECHO_TAIL_MS);
   for (const chunk of chunkForSpeech(sanitizeForSpeech(text))) {
     pendingChunks++;
+    updateOrb();
     const utterance = newUtterance(chunk);
     const finish = () => {
       if (speech.token !== speechToken) return;
       pendingChunks--;
+      updateOrb();
       if (pendingChunks === 0 && speech.done) setTimeout(() => markSpeechDone(speech), ECHO_TAIL_MS);
     };
     utterance.onend = finish;
@@ -305,6 +315,22 @@ let meterWanted = false;
 
 function setLevel(level) {
   orb.style.setProperty("--level", level.toFixed(3));
+}
+
+// The orb shows what the twin is doing: ready, listening (mic on), thinking (answer pending) or speaking (reply audible).
+const ORB_LABELS = {
+  ready: "Voice ready. Press the microphone to speak",
+  listening: "Listening",
+  thinking: "Thinking",
+  speaking: "Speaking",
+};
+let micListening = false;
+function updateOrb() {
+  // Speaking means audio is queued or playing, not just that a reply is expected.
+  const state = pendingChunks > 0 ? "speaking" : busy ? "thinking" : micListening ? "listening" : "ready";
+  if (orb.dataset.state === state) return;
+  orb.dataset.state = state;
+  orb.setAttribute("aria-label", ORB_LABELS[state]);
 }
 
 async function startLevelMeter() {
@@ -407,6 +433,8 @@ if (SpeechRecognitionAPI) {
 
   function setMic(on) {
     micOn = on;
+    micListening = on;
+    updateOrb();
     mic.classList.toggle("listening", on);
     orbWrap.hidden = !on && !voiceMode;
     mic.setAttribute("aria-pressed", String(on));
@@ -597,6 +625,7 @@ async function sendMessage(message, voice = false) {
   setHistory(false);
   addMessage(collapseRepeatedWords(message), "user");
   busy = true;
+  updateOrb();
   const thinking = addMessage("Thinking...", "thinking");
   try {
     if (lastReply && REPEAT_REQUEST.test(wordsOf(message).join(" "))) {
@@ -609,6 +638,7 @@ async function sendMessage(message, voice = false) {
   } finally {
     thinking.remove();
     busy = false;
+    updateOrb();
     if (pendingSend) {
       const next = pendingSend;
       pendingSend = "";
