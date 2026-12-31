@@ -133,12 +133,29 @@
     .caption:empty { display: none; }
 
     /* Fixed corner controls */
-    #switch-mode.switch {
-      position: fixed; top: 14px; right: 14px; z-index: 1; padding: 7px 14px; font-size: 0.85rem;
-      background: var(--surface); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--shadow);
-      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    /* Always-visible mode control and History, above the conversation */
+    .mode-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; order: 0; }
+    .mode-bar[hidden] { display: none; }
+    .segmented {
+      display: inline-flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--line);
+      border-radius: 999px; box-shadow: var(--shadow);
     }
-    #switch-mode.switch:hover:not(:disabled) { background: var(--surface2); filter: none; }
+    .segmented button {
+      background: transparent; color: var(--muted); border: 0; border-radius: 999px; padding: 7px 14px;
+      font: inherit; font-size: 0.88rem; font-weight: 500; cursor: pointer; box-shadow: none;
+    }
+    .segmented button:hover:not(:disabled) { color: var(--ink); filter: none; }
+    .segmented button[aria-pressed="true"] { background: var(--surface2); color: var(--ink); }
+    .segmented button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .segmented button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    /* Suggested questions on the first screen, before the first message */
+    .starters { display: grid; gap: 8px; margin: 12px 0 0; order: 2; }
+    .starters[hidden] { display: none; }
+    .starters button {
+      text-align: left; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+      border-radius: 12px; padding: 10px 14px; font: inherit; font-size: 0.92rem; cursor: pointer; box-shadow: none;
+    }
+    .starters button:hover:not(:disabled) { border-color: var(--accent); filter: none; }
     #details-btn { position: fixed; right: 16px; bottom: 16px; z-index: 1; box-shadow: var(--shadow); }
 
     /* Mode chooser */
@@ -161,7 +178,6 @@
     .chooser-card .choices button:disabled { opacity: 0.4; }
     .choice-icon { width: 30px; height: 30px; display: block; color: var(--accent); }
     .chooser-card .secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); }
-    #chooser-cancel { align-self: flex-end; }
 
     /* Share-details form */
     #overlay {
@@ -235,7 +251,6 @@
       h1 { padding-right: 104px; margin-bottom: 8px; font-size: 1.05rem; }
       .msg { max-width: 90%; }
       #details-btn { right: 12px; bottom: 12px; padding: 9px 14px; font-size: 0.9rem; }
-      #switch-mode.switch { top: 10px; right: 10px; }
       .chooser-card .choices { flex-direction: column; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -262,11 +277,18 @@
           <span>Type</span>
         </button>
       </div>
-      <button type="button" id="chooser-cancel" class="secondary" hidden>Cancel</button>
     </div>
   </div>
   <main>
     <h1>Chat with Anish's AI Twin</h1>
+    <div id="mode-bar" class="mode-bar" hidden>
+      <div class="segmented" role="group" aria-label="Chat mode">
+        <button type="button" data-mode="avatar" aria-pressed="false">Avatar</button>
+        <button type="button" data-mode="voice" aria-pressed="false">Talk</button>
+        <button type="button" data-mode="text" aria-pressed="false">Type</button>
+      </div>
+      <button id="history-btn" type="button" class="secondary" aria-expanded="false" hidden>History</button>
+    </div>
     <div id="avatar" class="avatar" role="img" aria-label="Cartoon of Anish's AI twin" hidden>
       <svg viewBox="0 0 200 200" aria-hidden="true">
         <g id="avatar-head" class="avatar-head">
@@ -287,12 +309,17 @@
       </svg>
     </div>
     <div id="log" aria-live="polite"></div>
+    <div id="starters" class="starters" hidden>
+      <button type="button" data-question="Tell me about your professional experience.">Tell me about your professional experience.</button>
+      <button type="button" data-question="What AI and ML projects have you built?">What AI and ML projects have you built?</button>
+      <button type="button" data-question="What is your technical stack?">What is your technical stack?</button>
+      <button type="button" data-question="Tell me about your education.">Tell me about your education.</button>
+    </div>
     <form id="ask-form" class="ask">
       <div class="ask-row">
         <input id="input" type="text" maxlength="1000" placeholder="Ask about experience, projects, education..." autocomplete="off" required>
         <button id="mic" type="button" class="icon" aria-label="Speak your question" hidden>Mic</button>
         <button id="send" type="submit">Send</button>
-        <button id="history-btn" type="button" class="secondary" aria-expanded="false" hidden>History</button>
       </div>
       <div id="orb-wrap" class="orb-wrap" hidden>
         <div id="orb" class="orb" role="img" aria-label="Listening"></div>
@@ -307,8 +334,6 @@
       <label><input id="read-aloud" type="checkbox" checked> Read replies aloud</label>
     </div>
   </main>
-
-  <button id="switch-mode" type="button" class="switch" hidden>Switch mode</button>
 
   <button id="details-btn" type="button">Share your details</button>
 

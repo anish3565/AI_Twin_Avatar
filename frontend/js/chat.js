@@ -32,9 +32,9 @@ const chooseText = document.getElementById("choose-text");
 const chooseAvatar = document.getElementById("choose-avatar");
 const avatarEl = document.getElementById("avatar");
 const historyBtn = document.getElementById("history-btn");
-const switchButton = document.getElementById("switch-mode");
-const chooserTitle = document.getElementById("chooser-title");
-const chooserCancel = document.getElementById("chooser-cancel");
+const modeBar = document.getElementById("mode-bar");
+const modeButtons = document.querySelectorAll("#mode-bar [data-mode]");
+const starters = document.getElementById("starters");
 let voiceMode = false;
 let avatarStarted = false;
 let chatStarted = false;
@@ -593,6 +593,7 @@ function collapseRepeatedWords(text) {
 
 async function sendMessage(message, voice = false) {
   stopSpeaking();
+  starters.hidden = true;
   setHistory(false);
   addMessage(collapseRepeatedWords(message), "user");
   busy = true;
@@ -729,6 +730,7 @@ function startChat(mode) {
   // so the greeting must be added after it or it is never spoken.
   applyMode(mode);
   addMessage("Hi, I'm Anish's AI twin. Ask me about my experience, projects or education.", "bot");
+  starters.hidden = false;
 }
 
 // Switching modes keeps the conversation, the details flow and recent turns.
@@ -754,7 +756,16 @@ function applyMode(mode) {
   } else if (stopVoice) {
     stopVoice();
   }
-  switchButton.hidden = !chatStarted;
+  modeBar.hidden = !chatStarted;
+  updateModeButtons();
+}
+
+function updateModeButtons() {
+  modeButtons.forEach((button) => {
+    const mode = button.dataset.mode;
+    button.setAttribute("aria-pressed", String(mode === currentMode));
+    button.disabled = mode === "voice" && !SpeechRecognitionAPI;
+  });
 }
 
 function chooseMode(mode) {
@@ -763,23 +774,18 @@ function chooseMode(mode) {
   else applyMode(mode);
 }
 
-function openSwitcher() {
-  chooserTitle.textContent = "Switch mode";
-  chooserCancel.hidden = false;
-  const options = [[chooseAvatar, "avatar"], [chooseVoice, "voice"], [chooseText, "text"]];
-  for (const [button, mode] of options) {
-    button.disabled = mode === currentMode || (mode === "voice" && !SpeechRecognitionAPI);
-  }
-  modeChooser.hidden = false;
-  chooseAvatar.focus();
-}
-
 chooseAvatar.addEventListener("click", () => chooseMode("avatar"));
 chooseVoice.addEventListener("click", () => chooseMode("voice"));
 chooseText.addEventListener("click", () => chooseMode("text"));
-switchButton.addEventListener("click", openSwitcher);
-chooserCancel.addEventListener("click", () => {
-  modeChooser.hidden = true;
+modeButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    if (button.dataset.mode !== currentMode) chooseMode(button.dataset.mode);
+  });
+});
+
+starters.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-question]");
+  if (button && !busy) sendMessage(button.dataset.question);
 });
 
 startSession().catch(() => addMessage("I couldn't connect. Please refresh and try again.", "error"));
