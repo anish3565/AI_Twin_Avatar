@@ -29,7 +29,13 @@ from .guard import (
 )
 from .notify import send_lead_alert
 from .knowledge_store import current_knowledge
-from .prompt import UNKNOWN_TOKEN, build_messages
+from .prompt import (
+    FALLBACK_DECISION_CHARS,
+    OUT_OF_SCOPE_TOKEN,
+    UNKNOWN_TOKEN,
+    build_messages,
+    fallback_kind,
+)
 from .ratelimit import RateLimiter
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -76,6 +82,25 @@ def contact_line() -> str:
     if not options:
         return ""
     return "You can reach Anish at " + " or ".join(options) + "."
+
+
+OUT_OF_SCOPE_REPLY = "I'm primarily designed to answer questions about Anish's professional background."
+UNCLEAR_REPLY = "Sorry, I didn't quite catch that. Could you repeat it?"
+
+
+def fallback_outcome(kind: str) -> tuple[str, str, str | None]:
+    """Returns (outcome, reply, error_type) for a reply the model marked with a fallback token.
+
+    Only a real knowledge gap is stored as "unknown" (and logged for review). Out-of-scope and
+    unclear messages are stored as "refused" with a reason, because the database only allows
+    the four existing outcomes.
+    """
+    if kind == UNKNOWN_TOKEN:
+        reply = f"I don't have that specific detail in my knowledge base, but Anish can clarify it directly. {contact_line()}"
+        return "unknown", reply.strip(), None
+    if kind == OUT_OF_SCOPE_TOKEN:
+        return "refused", OUT_OF_SCOPE_REPLY, "out_of_scope"
+    return "refused", UNCLEAR_REPLY, "unclear"
 
 
 def client_key(request: Request) -> str:
@@ -283,9 +308,9 @@ async def chat(body: ChatIn, request: Request, background: BackgroundTasks) -> C
             prompt_tokens, completion_tokens = result.prompt_tokens, result.completion_tokens
             fallback_used = result.fallback_used
             text = strip_trailing_unknown(result.text.strip())
-            if text.upper().startswith(UNKNOWN_TOKEN):
-                outcome = "unknown"
-                reply = f"I don't have that information yet. {contact_line()}".strip()
+            kind = fallback_kind(text)
+            if kind:
+                outcome, reply, error_type = fallback_outcome(kind)
             elif (reason := unsafe_reason(text, knowledge)):
                 outcome, reply = "refused", SAFE_FALLBACK_REPLY
                 error_type = f"unsafe:{reason}"
@@ -369,10 +394,6 @@ def _accept(sentences: list[str], spoken: list[str], limit: int, knowledge: str)
     return accepted, "ok"
 
 
-def _is_unknown(text: str) -> bool:
-    return text.strip().upper().startswith(UNKNOWN_TOKEN)
-
-
 async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
     spoken: list[str] = []
     knowledge = ""  # set once the knowledge is read; empty means no links are allowed
@@ -392,11 +413,13 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
                     full += delta
                     pending += delta
                     if not decided:
-                        if len(full.strip()) < len(UNKNOWN_TOKEN):
+                        if len(full.strip()) < FALLBACK_DECISION_CHARS:
                             continue
                         decided = True
-                        if _is_unknown(full):
-                            state.update(outcome="unknown", reply=f"I don't have that information yet. {contact_line()}".strip())
+                        kind = fallback_kind(full)
+                        if kind:
+                            outcome, reply, error_type = fallback_outcome(kind)
+                            state.update(outcome=outcome, reply=reply, error_type=error_type)
                             break
                     if not stopped:
                         complete, pending = _complete_sentences(pending)
@@ -408,8 +431,10 @@ async def _stream_events(question: str, state: dict) -> AsyncIterator[str]:
                             break
                         stopped = status == "full"
 
-            if state["outcome"] is None and not decided and _is_unknown(full):
-                state.update(outcome="unknown", reply=f"I don't have that information yet. {contact_line()}".strip())
+            kind = fallback_kind(full) if state["outcome"] is None and not decided else None
+            if kind:
+                outcome, reply, error_type = fallback_outcome(kind)
+                state.update(outcome=outcome, reply=reply, error_type=error_type)
 
             if state["outcome"] is None and not stopped:
                 final_text = strip_trailing_unknown(pending.strip())
