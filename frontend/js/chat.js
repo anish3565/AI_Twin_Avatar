@@ -409,8 +409,8 @@ if (SpeechRecognitionAPI) {
     micOn = on;
     mic.classList.toggle("listening", on);
     orbWrap.hidden = !on && !voiceMode;
-    if (voiceMode) mic.textContent = on ? "Mic on" : "Mic off";
-    voiceNote.hidden = !on;
+    mic.setAttribute("aria-pressed", String(on));
+    mic.setAttribute("aria-label", on ? "Stop listening" : "Speak your question");
     caption.textContent = "";
     if (on) {
       failures = 0;
@@ -715,11 +715,13 @@ function applyMode(mode) {
   const avatarMode = mode === "avatar";
   voiceMode = mode !== "text";
   // The mic belongs to the voice modes only; Type mode is typing alone.
-  if (SpeechRecognitionAPI) mic.hidden = !voiceMode;
+  // Keep the space in Type mode so the composer does not change size.
+  if (SpeechRecognitionAPI) mic.classList.toggle("is-hidden", !voiceMode);
+  voiceNote.hidden = !voiceMode;
   document.body.classList.toggle("voice-mode", voiceMode);
   document.body.classList.toggle("avatar-mode", avatarMode);
   avatarEl.hidden = !avatarMode;
-  historyBtn.hidden = !voiceMode;
+  historyBtn.classList.toggle("is-hidden", !voiceMode);
   setHistory(false);
   if (avatarMode && !avatarStarted) {
     avatarStarted = true;
