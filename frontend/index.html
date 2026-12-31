@@ -45,10 +45,17 @@
     [hidden] { display: none !important; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+    /* Stable application shell: header, mode bar, stage, suggestions, composer, footer.
+       Only the stage changes between modes. */
     main {
-      max-width: 760px; margin: 0 auto; height: 100vh; display: flex; flex-direction: column;
-      padding: 20px 16px 16px; box-sizing: border-box;
+      max-width: 760px; margin: 0 auto; box-sizing: border-box; min-height: 0;
+      height: 100vh; height: 100dvh;
+      display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto auto;
+      padding: calc(20px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
     }
+    .stage { min-height: 0; display: flex; flex-direction: column; }
+    .footer { margin-top: 10px; }
+    .is-hidden { visibility: hidden !important; pointer-events: none; }
     h1 {
       font-size: 1.15rem; font-weight: 650; letter-spacing: -0.01em;
       margin: 0 0 12px; padding-right: 130px;
@@ -58,6 +65,7 @@
     #log {
       flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
       padding: 8px 6px 8px 2px; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+      scrollbar-gutter: stable;
     }
     .msg {
       margin: 0; max-width: 82%; align-self: flex-start; padding: 10px 14px; border-radius: 18px;
@@ -105,6 +113,12 @@
     }
     button.icon:hover:not(:disabled) { background: var(--line); filter: none; }
     button.icon.listening { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+    /* Microphone: same size in both states; state shows by colour, icon and a dot */
+    #mic { position: relative; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+    #mic.listening::after {
+      content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%;
+      background: #ff5d5d; box-shadow: 0 0 0 2px var(--surface2);
+    }
     #send { padding: 10px 20px; }
 
     .notice { font-size: 0.8rem; color: var(--muted); margin: 8px 4px 0; line-height: 1.5; }
@@ -125,12 +139,14 @@
       box-shadow: 0 0 calc(var(--level, 0) * 36px) calc(var(--level, 0) * 12px) rgba(79, 124, 255, 0.45);
       transition: transform 90ms linear, box-shadow 90ms linear;
     }
+    /* Status line: always the same height, so it never pushes the layout */
     .caption {
-      position: absolute; right: 0; bottom: calc(100% + 8px); max-width: 60vw; white-space: nowrap; overflow: hidden;
-      text-overflow: ellipsis; margin: 0; padding: 6px 10px; font-size: 0.8rem;
-      background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+      flex: none; box-sizing: border-box; height: 1.9em; line-height: 1.9em; max-width: 90%; margin: 6px 0 0;
+      padding: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; font-size: 0.8rem;
+      color: var(--muted); border-radius: 10px; border: 1px solid transparent;
     }
-    .caption:empty { display: none; }
+    .caption:not(:empty) { background: var(--surface); color: var(--ink); border-color: var(--line); box-shadow: var(--shadow); }
+    .visual { flex: none; height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 
     /* Fixed corner controls */
     /* Always-visible mode control and History, above the conversation */
@@ -151,11 +167,18 @@
     /* Suggested questions on the first screen, before the first message */
     .starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; }
     .starters button { min-width: 0; }
-    .privacy { margin: 8px 4px 0; }
+    .privacy { margin: 8px 4px 0; position: relative; }
     .privacy summary { cursor: pointer; list-style: none; }
     .privacy summary::-webkit-details-marker { display: none; }
     .privacy summary span { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-    .privacy p { margin: 6px 0 0; }
+    /* Opens above the footer, so nothing else in the shell moves */
+    .privacy[open] > .privacy-body {
+      position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 2;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+      padding: 12px 14px; max-height: 60vh; overflow-y: auto;
+    }
+    .privacy-body p { margin: 0 0 6px; }
+    .privacy-body p:last-child { margin-bottom: 0; }
     .starters[hidden] { display: none; }
     .starters button {
       text-align: left; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
@@ -217,27 +240,16 @@
     .avatar-head { transition: transform 60ms linear; }
     body.avatar-mode .avatar { width: 150px; height: 150px; }
     body.avatar-mode #orb { display: none; }
-    body.avatar-mode #orb-wrap { order: 1; }
-    #history-btn { order: 0; }
 
-    /* Title and mode bar keep the same place and size as in Type mode */
-    body.voice-mode .mode-bar, body.voice-mode h1 { align-self: stretch; }
-    body.voice-mode .starters { order: 3; width: min(520px, 100%); }
-    body.voice-mode .controls { text-align: center; }
+    /* Voice and avatar modes fill the same stage as the conversation */
+    body:not(.voice-mode) #visual { display: none; }
     body.voice-mode .controls label { background: transparent; border-color: transparent; }
-    body.voice-mode main { justify-content: center; align-items: center; gap: 16px; height: auto; min-height: 100vh; }
-    body.voice-mode form.ask { display: contents; }
-    body.voice-mode #orb-wrap { order: 1; flex-direction: column; }
+    body.voice-mode .notice { text-align: center; }
+    body.voice-mode .orb-wrap { display: flex; flex-direction: column; align-items: center; }
     body.voice-mode .orb { width: 150px; height: 150px; cursor: pointer; }
-    body.voice-mode .caption { position: static; max-width: 80vw; margin: 8px 0 0; }
-    body.voice-mode .ask-row { order: 3; flex: none; width: min(520px, 100%); }
-    body.voice-mode .notice { order: 4; text-align: center; }
-    body.voice-mode #mic { min-width: 0; }
-    body.voice-mode .ask-row input { min-width: 0; }
-    body.voice-mode .ask-row button { padding: 10px 14px; }
     body.voice-mode #log {
-      order: 2; flex: none; width: min(520px, 100%); height: auto; max-height: none; overflow: hidden; background: transparent;
-      border: 0; box-shadow: none; padding: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 0;
+      flex: 1; width: 100%; min-height: 0; overflow: hidden; background: transparent; border: 0; box-shadow: none;
+      padding: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 0;
     }
     body.voice-mode #log .msg { display: none; }
     body.voice-mode:not(.history-open) #log .msg:nth-last-child(-n+2) {
@@ -248,11 +260,19 @@
     body.voice-mode:not(.history-open) #log .msg.error { color: var(--danger); }
     /* Scrolling up opens the full history in a scrollable panel. */
     body.voice-mode.history-open #log {
-      height: 45vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-      padding: 14px; box-sizing: border-box; justify-content: flex-start; gap: 10px; box-shadow: var(--shadow);
+      overflow-y: auto; align-items: stretch; justify-content: flex-start; background: var(--surface);
+      border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-sizing: border-box; gap: 10px; box-shadow: var(--shadow);
     }
     body.voice-mode.history-open #log .msg { display: block; text-align: initial; }
     body.voice-mode.history-open #log .msg.user { text-align: left; }
+    /* Short screens: a smaller stage so the conversation keeps room */
+    @media (max-height: 760px) {
+      .visual { height: 150px; }
+      body.voice-mode .orb, .avatar { width: 116px; height: 116px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
 
     @media (max-width: 560px) {
       main { padding: 14px 12px 12px; }
@@ -295,8 +315,10 @@
         <button type="button" data-mode="voice" aria-pressed="false">Talk</button>
         <button type="button" data-mode="text" aria-pressed="false">Type</button>
       </div>
-      <button id="history-btn" type="button" class="secondary" aria-expanded="false" hidden>History</button>
+      <button id="history-btn" type="button" class="secondary" aria-expanded="false">History</button>
     </div>
+    <section id="stage" class="stage">
+      <div id="visual" class="visual">
     <div id="avatar" class="avatar" role="img" aria-label="Cartoon of Anish's AI twin" hidden>
       <svg viewBox="0 0 200 200" aria-hidden="true">
         <g id="avatar-head" class="avatar-head">
@@ -316,7 +338,13 @@
         </g>
       </svg>
     </div>
-    <div id="log" aria-live="polite"></div>
+        <div id="orb-wrap" class="orb-wrap" hidden>
+          <div id="orb" class="orb" role="img" aria-label="Listening"></div>
+        </div>
+        <p id="caption" class="caption" aria-live="polite"></p>
+      </div>
+      <div id="log" aria-live="polite"></div>
+    </section>
     <div id="starters" class="starters" hidden>
       <button type="button" data-question="Tell me about your professional experience.">Professional experience</button>
       <button type="button" data-question="What AI and ML projects have you built?">AI and ML projects</button>
@@ -326,24 +354,26 @@
     <form id="ask-form" class="ask">
       <div class="ask-row">
         <input id="input" type="text" maxlength="1000" placeholder="Ask about experience, projects, education..." autocomplete="off" required>
-        <button id="mic" type="button" class="icon" aria-label="Speak your question" hidden>Mic</button>
+        <button id="mic" type="button" class="icon mic" aria-label="Speak your question" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg>
+        </button>
         <button id="send" type="submit">Send</button>
       </div>
-      <div id="orb-wrap" class="orb-wrap" hidden>
-        <div id="orb" class="orb" role="img" aria-label="Listening"></div>
-        <p id="caption" class="caption" aria-live="polite"></p>
-      </div>
     </form>
-    <p id="voice-note" class="notice" hidden>Voice mode: your browser's speech service processes your voice, and replies are read aloud. For the best experience, use headphones. On speakers the agent can hear its own voice and may answer itself.</p>
-    <details class="notice privacy">
-      <summary>You are chatting with an AI version of Anish. Conversations may be stored for analytics. <span>Privacy and data</span></summary>
-      <p>You are chatting with an AI version of Anish Tripathi, not Anish himself. Answers come only from his background, projects and education. To reach Anish directly, use <a href="https://www.linkedin.com/in/anishtri/">LinkedIn</a>.</p>
-      <p>Conversations may be stored and used for analytics. Replies are read aloud by your browser when enabled.</p>
-      <p>This site counts visits by day, country, device, time on screen and the chat modes used. It does not keep your name, your IP address or your chat text in these counts.</p>
-    </details>
-    <div class="controls">
-      <label><input id="read-aloud" type="checkbox" checked> Read replies aloud</label>
-    </div>
+    <footer class="footer">
+      <details class="notice privacy">
+        <summary>You are chatting with an AI version of Anish. Conversations may be stored for analytics. <span>Privacy and data</span></summary>
+        <div class="privacy-body">
+          <p id="voice-note" hidden>Voice mode: your browser's speech service processes your voice, and replies are read aloud. For the best experience, use headphones. On speakers the agent can hear its own voice and may answer itself.</p>
+          <p>You are chatting with an AI version of Anish Tripathi, not Anish himself. Answers come only from his background, projects and education. To reach Anish directly, use <a href="https://www.linkedin.com/in/anishtri/">LinkedIn</a>.</p>
+          <p>Conversations may be stored and used for analytics. Replies are read aloud by your browser when enabled.</p>
+          <p>This site counts visits by day, country, device, time on screen and the chat modes used. It does not keep your name, your IP address or your chat text in these counts.</p>
+        </div>
+      </details>
+      <div class="controls">
+        <label><input id="read-aloud" type="checkbox" checked> Read replies aloud</label>
+      </div>
+    </footer>
   </main>
 
   <button id="details-btn" type="button">Share your details</button>
