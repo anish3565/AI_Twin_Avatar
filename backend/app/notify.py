@@ -1,5 +1,6 @@
 import logging
 import os
+from html import escape
 
 import httpx
 
@@ -17,11 +18,12 @@ FIELDS = (
 
 
 def format_lead(visitor: dict) -> str:
-    lines = ["New visitor on your AI twin:"]
+    """Telegram HTML. The values are typed by the visitor, so each one is escaped."""
+    lines = ["👤 <b>New visitor identified</b>", ""]
     for label, key in FIELDS:
         value = visitor.get(key)
         if value:
-            lines.append(f"{label}: {value}")
+            lines.append(f"<b>{label}:</b> {escape(str(value), quote=False)}")
     return "\n".join(lines)
 
 
@@ -33,7 +35,7 @@ def send_lead_alert(visitor: dict) -> None:
     try:
         r = httpx.post(
             TELEGRAM_URL.format(token=token),
-            json={"chat_id": chat_id, "text": format_lead(visitor)},
+            json={"chat_id": chat_id, "text": format_lead(visitor), "parse_mode": "HTML"},
             timeout=10,
         )
         r.raise_for_status()
