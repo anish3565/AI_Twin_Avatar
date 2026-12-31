@@ -540,3 +540,64 @@ def test_stream_keeps_line_breaks_between_items(monkeypatch, client, saved):
     events = stream_events(client, "What projects have you built?")
     assert events[-1]["outcome"] == "answered"
     assert events[-1]["reply"] == "Here are my projects:\n- Alpha does X.\n- Beta does Y."
+
+
+# Conversation and fallback replies (phase 1)
+
+@pytest.mark.parametrize("message", ["Hello", "How are you?", "Okay", "Thank you", "Goodbye"])
+def test_small_talk_gets_a_reply_not_the_fallback(monkeypatch, client, saved, message):
+    stub_llm(monkeypatch, "Hi! Happy to help. What would you like to know about Anish?")
+    body = client.post("/chat", json={"session_id": SESSION_ID, "message": message}).json()
+    assert body["outcome"] == "answered"
+    assert "don't have" not in body["reply"]
+
+
+def test_out_of_scope_gets_the_scope_reply_without_contact(monkeypatch, client, saved):
+    stub_llm(monkeypatch, "OUT_OF_SCOPE")
+    body = client.post("/chat", json={"session_id": SESSION_ID, "message": "What is your favourite food?"}).json()
+    assert body["outcome"] == "refused"
+    assert body["reply"] == "I'm primarily designed to answer questions about Anish's professional background."
+    assert "anish@example.com" not in body["reply"]
+    assert saved["messages"][-1]["error_type"] == "out_of_scope"
+
+
+def test_unclear_speech_asks_the_visitor_to_repeat(monkeypatch, client, saved):
+    stub_llm(monkeypatch, "UNCLEAR")
+    body = client.post("/chat", json={"session_id": SESSION_ID, "message": "asdf qwer"}).json()
+    assert body["outcome"] == "refused"
+    assert body["reply"] == "Sorry, I didn't quite catch that. Could you repeat it?"
+    assert saved["messages"][-1]["error_type"] == "unclear"
+
+
+def test_missing_detail_keeps_the_contact_line(monkeypatch, client):
+    stub_llm(monkeypatch, "UNKNOWN")
+    body = client.post("/chat", json={"session_id": SESSION_ID, "message": "Where is Anish?"}).json()
+    assert body["outcome"] == "unknown"
+    assert body["reply"].startswith("I don't have that specific detail in my knowledge base")
+    assert "anish@example.com" in body["reply"]
+
+
+def test_stream_out_of_scope_is_not_spoken(monkeypatch, client, saved):
+    stub_stream(monkeypatch, ["OUT_", "OF_SCOPE"])
+    events = stream_events(client, "Who won the cricket match?")
+    assert events[-1]["outcome"] == "refused"
+    assert events[-1]["reply"].startswith("I'm primarily designed")
+    assert not [e for e in events if e["type"] == "sentence"]
+
+
+def test_stream_greeting_is_answered(monkeypatch, client):
+    stub_stream(monkeypatch, ["Hi! ", "Nice to meet you. How can I help?"])
+    events = stream_events(client, "Hello")
+    assert events[-1]["outcome"] == "answered"
+    assert "Nice to meet you" in events[-1]["reply"]
+
+
+def test_fallback_kind_only_matches_the_tokens_at_the_start():
+    from app.prompt import fallback_kind
+
+    assert fallback_kind("UNKNOWN") == "UNKNOWN"
+    assert fallback_kind("  OUT_OF_SCOPE.") == "OUT_OF_SCOPE"
+    assert fallback_kind("UNCLEAR, could you repeat?") == "UNCLEAR"
+    assert fallback_kind("I built a chatbot. UNKNOWN") is None
+    assert fallback_kind("Unclear requirements were my first challenge.") is None
+    assert fallback_kind("unknown") is None

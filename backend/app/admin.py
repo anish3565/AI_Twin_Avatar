@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import db, knowledge_store, llm, mailer, passwords
 from .admin_page import PAGE_HTML, PAGE_JS
 from .guard import BLOCKED_REPLY, clean_question, looks_like_injection, reply_is_safe, strip_trailing_unknown
-from .prompt import UNKNOWN_TOKEN, build_messages
+from .prompt import UNKNOWN_TOKEN, build_messages, fallback_kind
 from .ratelimit import RateLimiter
 
 COOKIE_NAME = "tw_admin"
@@ -422,8 +422,11 @@ async def test_question(body: TestIn, request: Request) -> TestOut:
     except Exception:
         return TestOut(outcome="error", reply="The model could not answer right now.", provider=None)
     text = strip_trailing_unknown(result.text.strip())
-    if text.upper().startswith(UNKNOWN_TOKEN):
+    kind = fallback_kind(text)
+    if kind == UNKNOWN_TOKEN:
         return TestOut(outcome="unknown", reply="The bot would say it does not know this.", provider=result.provider)
+    if kind:
+        return TestOut(outcome="refused", reply="The bot would ask for a rephrase or say the question is out of scope.", provider=result.provider)
     if not reply_is_safe(text, knowledge):
         return TestOut(outcome="refused", reply="The reply guard would block this answer.", provider=result.provider)
     return TestOut(outcome="answered", reply=text, provider=result.provider)
