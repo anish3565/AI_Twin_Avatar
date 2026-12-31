@@ -714,6 +714,8 @@ function applyMode(mode) {
   // Avatar and voice are voice modes: the mic and the stage layout.
   const avatarMode = mode === "avatar";
   voiceMode = mode !== "text";
+  // The mic belongs to the voice modes only; Type mode is typing alone.
+  if (SpeechRecognitionAPI) mic.hidden = !voiceMode;
   document.body.classList.toggle("voice-mode", voiceMode);
   document.body.classList.toggle("avatar-mode", avatarMode);
   avatarEl.hidden = !avatarMode;
