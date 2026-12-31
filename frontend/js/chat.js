@@ -678,7 +678,7 @@ gate.addEventListener("submit", async (event) => {
 });
 
 // Voice and avatar modes show only the current question and answer.
-// Scrolling up (or the History button) opens the full history.
+// The History button opens and closes the full history. Scrolling does not.
 function isStageMode() {
   return document.body.classList.contains("voice-mode");
 }
@@ -687,39 +687,12 @@ function isHistoryOpen() {
   return document.body.classList.contains("history-open");
 }
 
-function atLatest() {
-  return log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
-}
-
 function setHistory(open) {
   const show = open && isStageMode();
   document.body.classList.toggle("history-open", show);
   historyBtn.setAttribute("aria-expanded", String(show));
   if (show) log.scrollTop = log.scrollHeight;
 }
-
-const stageMain = document.querySelector("main");
-stageMain.addEventListener("wheel", (event) => {
-  if (!isStageMode()) return;
-  if (event.deltaY < 0) setHistory(true);
-  else if (event.deltaY > 0 && isHistoryOpen() && atLatest()) setHistory(false);
-}, { passive: true });
-
-let touchStartY = null;
-stageMain.addEventListener("touchstart", (event) => {
-  touchStartY = event.touches[0].clientY;
-}, { passive: true });
-stageMain.addEventListener("touchmove", (event) => {
-  if (!isStageMode() || touchStartY === null) return;
-  const dy = event.touches[0].clientY - touchStartY;
-  if (dy > 24) {
-    setHistory(true);
-    touchStartY = event.touches[0].clientY;
-  } else if (dy < -24 && isHistoryOpen() && atLatest()) {
-    setHistory(false);
-    touchStartY = event.touches[0].clientY;
-  }
-}, { passive: true });
 
 historyBtn.addEventListener("click", () => setHistory(!isHistoryOpen()));
 
