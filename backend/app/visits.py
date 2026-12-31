@@ -74,13 +74,13 @@ def visit_text(country: str, device: str, source: str, when: datetime) -> str:
     """Telegram HTML. Safe unescaped: country, device and source are all checked before they get here."""
     local = when.astimezone(IST)
     return "\n".join([
-        "🤖 <b>Someone opened your AI Twin</b>",
+        "🤖 <b>AI Twin opened</b>",
         "",
         f"{DEVICE_ICONS.get(device, DEVICE_ICONS['desktop'])} {device.capitalize()}",
-        f"🔗 From: {source or 'a direct link'}",
+        f"🔗 {source or 'Direct link'}",
         country_label(country),
         "",
-        f"🕒 {local.day} {local:%b %Y, %H:%M} IST",
+        f"🕒 {local.day} {local:%b %Y} · {local:%H:%M} IST",
     ])
 
 

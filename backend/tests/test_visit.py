@@ -1,5 +1,7 @@
+import logging
 from datetime import UTC, date, datetime
 
+import httpx
 import pytest
 from app import db, main, notify, visits
 from app.ratelimit import RateLimiter
@@ -351,7 +353,7 @@ def test_each_counted_visit_sends_a_message_at_once(client, alerts):
                 headers={"user-agent": PHONE, "x-vercel-ip-country": "IN"})
     assert len(alerts) == 1
     assert alerts[0].startswith(
-        "🤖 <b>Someone opened your AI Twin</b>\n\n📱 Mobile\n🔗 From: linkedin.com\n🇮🇳 India\n\n🕒 ")
+        "🤖 <b>AI Twin opened</b>\n\n📱 Mobile\n🔗 linkedin.com\n🇮🇳 India\n\n🕒 ")
 
 
 def test_my_own_visits_bots_and_time_reports_send_no_message(client, alerts):
@@ -369,9 +371,9 @@ def test_a_visit_that_was_not_stored_sends_no_message(client, alerts, monkeypatc
 
 def test_visit_text_is_in_india_time_and_names_gaps():
     text = visits.visit_text("", "desktop", "", datetime(2026, 12, 31, 20, 0, tzinfo=UTC))
-    assert "From: a direct link" in text
+    assert "🔗 Direct link" in text
     assert "Unknown country" in text
-    assert "1 Jan 2027, 01:30 IST" in text
+    assert "1 Jan 2027 · 01:30 IST" in text
     assert visits.country_label("BR") == "🇧🇷 BR"  # no name listed, so the code
 
 
@@ -395,3 +397,27 @@ def test_visit_alert_uses_the_visit_bot_only(monkeypatch):
 class _Ok:
     def raise_for_status(self):
         pass
+
+
+def test_lead_message_has_bold_labels_and_escapes_what_the_visitor_typed():
+    text = notify.format_lead({"name": "A <b>&", "company": "Comp", "hiring_for": "Soft", "email": ""})
+    assert text == (
+        "👤 <b>New visitor identified</b>\n\n<b>Name:</b> A &lt;b&gt;&amp;\n"
+        "<b>Company:</b> Comp\n<b>Hiring for:</b> Soft"
+    )
+
+
+@pytest.mark.parametrize("status", [200, 401])
+def test_bot_tokens_never_reach_the_logs(monkeypatch, caplog, status):
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status)))
+    monkeypatch.setattr(notify.httpx, "post", client.post)
+    for name in ("TELEGRAM_BOT_TOKEN", "VISIT_ALERT_BOT_TOKEN"):
+        monkeypatch.setenv(name, "123:SECRET")
+    for name in ("TELEGRAM_CHAT_ID", "VISIT_ALERT_CHAT_ID"):
+        monkeypatch.setenv(name, "7")
+    caplog.set_level(logging.DEBUG)
+    notify.send_lead_alert({"name": "A"})
+    notify.send_visit_alert("hello")
+    notify.send_visit_digest("hello")
+    assert "SECRET" not in caplog.text
+    assert caplog.text.count("Telegram") == (3 if status == 401 else 0)  # failures are still reported
